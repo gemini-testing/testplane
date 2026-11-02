@@ -19,11 +19,13 @@ import { Image } from "../image";
 import type { CalibrationResult, Calibrator } from "./calibrator";
 import { NEW_ISSUE_LINK } from "../constants/help";
 import type { SessionOptions } from "./types";
-import { Page } from "puppeteer-core";
 import { CDP } from "./cdp";
 import { WSDriverRequestAgent } from "./wsdriver";
 import type * as browserSideUtilsImplementation from "./client-scripts/browser-utils/implementation";
 import { BrowserConfig } from "../config/browser-config";
+
+type PuppeteerBrowser = Awaited<ReturnType<WebdriverIO.Browser["getPuppeteer"]>>;
+type PuppeteerPage = Awaited<ReturnType<PuppeteerBrowser["newPage"]>>;
 
 const OPTIONAL_SESSION_OPTS = ["transformRequest", "transformResponse"];
 
@@ -47,7 +49,7 @@ function ensure<T>(value: T | undefined | null, hint?: string): asserts value is
     }
 }
 
-export const getActivePuppeteerPage = async (session: WebdriverIO.Browser): Promise<Page | undefined> => {
+export const getActivePuppeteerPage = async (session: WebdriverIO.Browser): Promise<PuppeteerPage | undefined> => {
     const puppeteer = await session.getPuppeteer();
 
     if (!puppeteer) {

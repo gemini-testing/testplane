@@ -23,7 +23,7 @@ import { MasterEventHandler, Test, TestResult, WorkerEventHandler } from "./type
 import { preloadWebdriverIO } from "./utils/preload-utils";
 import { clearUnusedSelectivityDumps, updateSelectivityHashes } from "./browser/cdp/selectivity";
 import { TagFilter } from "./utils/cli";
-import { ViteServer } from "./runner/browser-env/vite/server";
+import type { ViteServer } from "./runner/browser-env/vite/server";
 import { getGlobalFilesToRemove, initGlobalFilesToRemove } from "./globalFilesToRemove";
 import { TestsTracker, formatTrackedTests, getTestsByWorkerPid } from "./runner/tests-tracker";
 import { UnhandledRejectionError } from "./errors/unhandled-rejection-error";
@@ -160,6 +160,7 @@ export class Testplane extends BaseTestplane {
 
         if (!isRunInNodeJsEnv(this._config)) {
             try {
+                const { ViteServer } = await import("./runner/browser-env/vite/server");
                 this.viteServer = ViteServer.create(this._config);
                 await this.viteServer.start();
             } catch (err) {
@@ -274,12 +275,13 @@ export class Testplane extends BaseTestplane {
             }
         }
 
-        this._profiler.runtime.withSpan(
+        await this._profiler.runtime.withSpan(
             "testplane.phase.runner-init",
             { name: "Initialize runner and workers" },
-            () => {
+            async () => {
                 runner.init();
-                preloadWebdriverIO();
+                // The local browser installer synchronously requires ESM dependencies shared with WDIO.
+                await preloadWebdriverIO();
                 initGlobalFilesToRemove();
             },
         );

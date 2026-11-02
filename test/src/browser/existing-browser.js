@@ -1,9 +1,9 @@
 "use strict";
 
 const { EventEmitter } = require("events");
+const { runInNewContext } = require("node:vm");
 const crypto = require("crypto");
 const _ = require("lodash");
-const jsdom = require("jsdom-global");
 const { Calibrator } = require("src/browser/calibrator");
 const { Camera } = require("src/browser/camera");
 const history = require("src/browser/history");
@@ -972,30 +972,23 @@ describe("ExistingBrowser", () => {
     });
 
     describe("scrollBy", () => {
-        let cleanupJsdom;
+        let window, document;
+        const executeScroll = args =>
+            runInNewContext(`(${session.execute.lastCall.args[0]})(args)`, { window, document, args });
 
         beforeEach(() => {
-            cleanupJsdom = jsdom();
-            global.window.scrollTo = sinon.stub();
-            global.document.querySelector = sinon.stub();
-        });
-
-        afterEach(() => {
-            cleanupJsdom();
+            window = { scrollTo: sinon.stub() };
+            document = { querySelector: sinon.stub() };
         });
 
         it("should throw error if passed selector is not found", async () => {
             const args = { x: 10, y: 20, selector: ".non-existent" };
-            global.document.querySelector.withArgs(".non-existent").returns(null);
+            document.querySelector.withArgs(".non-existent").returns(null);
             const browser = await initBrowser_();
 
             browser.scrollBy(args);
 
-            try {
-                session.execute.lastCall.args[0](args);
-            } catch (e) {
-                assert.match(e.message, /Scroll screenshot failed with:.*\.non-existent/);
-            }
+            assert.throws(() => executeScroll(args), /Scroll screenshot failed with:.*\.non-existent/);
         });
 
         describe("should scroll page relative to", () => {
@@ -1006,25 +999,25 @@ describe("ExistingBrowser", () => {
                     scrollTo: sinon.stub(),
                 };
                 const args = { x: 10, y: 20, selector: ".some-selector" };
-                global.document.querySelector.withArgs(".some-selector").returns(domElem);
+                document.querySelector.withArgs(".some-selector").returns(domElem);
                 const browser = await initBrowser_();
 
                 browser.scrollBy(args);
-                session.execute.lastCall.args[0](args);
+                executeScroll(args);
 
                 assert.calledOnceWith(domElem.scrollTo, 20, 40);
             });
 
             it('window with calculated "x" and "y" coords', async () => {
-                global.window.pageXOffset = 10;
-                global.window.pageYOffset = 20;
+                window.pageXOffset = 10;
+                window.pageYOffset = 20;
                 const args = { x: 10, y: 20 };
                 const browser = await initBrowser_();
 
                 browser.scrollBy(args);
-                session.execute.lastCall.args[0](args);
+                executeScroll(args);
 
-                assert.calledOnceWith(global.window.scrollTo, 20, 40);
+                assert.calledOnceWith(window.scrollTo, 20, 40);
             });
         });
     });

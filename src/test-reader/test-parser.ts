@@ -98,6 +98,7 @@ export class TestParser extends EventEmitter {
         const sanitizer = profileTestFiles ? new ProfilerSanitizer() : undefined;
         const fileObserver = sanitizer
             ? {
+                  profileModules: Boolean(moduleGraph),
                   start: (file: string): void => {
                       moduleGraph?.enterFile(file);
                       openFileSpans.get(file)?.end("interrupted");
