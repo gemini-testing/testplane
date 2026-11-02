@@ -4,16 +4,19 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "server:dev": "PORT=3000 http-server ./static/"
+    "server:dev": "PORT=3000 http-server ./static/",
+    "test:e2e": "testplane"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "html-reporter": "latest",
-    "http-server": "^14.1.1",
-    "testplane": "latest",
+    "html-reporter": "11.14.1",
+    "http-server": "14.1.1",
+    "testplane": "^9.6.0",
     "ts-node": "^10.9.2"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }
