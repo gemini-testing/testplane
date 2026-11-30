@@ -371,18 +371,23 @@ describe("browser-pool/basic-pool", () => {
         assert.calledOnceWithExactly(operation.end);
     });
 
-    it("should finalize browser if failed after start it", async () => {
+    it("should emit SESSION_END before quitting if a SESSION_START listener fails", async () => {
         const publicAPI = {};
         const browser = stubBrowser("some-id", "some-version", publicAPI);
         NewBrowser.create.returns(browser);
 
         const emitter = new AsyncEmitter().on(Events.SESSION_START, () => Promise.reject(new Error("foo")));
 
+        const onSessionEnd = sandbox.stub();
+        emitter.on(Events.SESSION_END, onSessionEnd);
+
         const pool = mkPool_({ emitter });
 
         await assert.isRejected(pool.getBrowser(mkBrowserConfig_()), "foo");
 
+        assert.calledOnce(onSessionEnd);
         assert.calledOnce(browser.quit);
+        assert.callOrder(onSessionEnd, browser.quit);
     });
 
     describe("SESSION_START event", () => {
