@@ -47,7 +47,7 @@ export class BrowserAgent {
         });
     }
 
-    freeBrowser(browser: ExistingBrowser): void {
-        this._pool.freeBrowser(browser);
+    freeBrowser(browser: ExistingBrowser): Promise<void> {
+        return this._pool.freeBrowser(browser);
     }
 }

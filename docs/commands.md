@@ -8,6 +8,7 @@ Since Testplane is based on [WebdriverIO v8](https://webdriver.io/docs/api/), al
 
 - [Browser commands](#browser-commands)
   - [clearSession](#clearsession)
+  - [routeFromHAR](#routefromhar)
 - [Element commands](#element-commands)
   - [moveCursorTo](#movecursorto)
 
@@ -34,6 +35,22 @@ it('test', async ({ browser }) => {
     await browser.execute(() => sessionStorage.length); // 0
 });
 ```
+
+#### routeFromHAR
+
+In Chromium sessions with a Chrome DevTools Protocol connection, call `browser.routeFromHAR(path, options?)` before navigating. The path is relative to the working directory. Use a `.har` file with embedded response bodies, such as a HAR exported from Chrome DevTools or recorded by Playwright with `updateContent: 'embed'`.
+
+```js
+it('uses the recorded API responses', async ({ browser }) => {
+    await browser.routeFromHAR('fixtures/call.har', {url: '**/api/**'});
+    await browser.url('https://app.example.test/call');
+});
+```
+
+- `url` accepts a glob or regular expression. HTTP requests outside that filter continue normally. By default all HTTP requests in the current tab are eligible.
+- `notFound` defaults to `'abort'`. Use `'fallback'` to send requests with no matching HAR entry to the network.
+
+Requests match the recorded URL, HTTP method, and request body. When several entries match, Testplane uses the one with the most matching request headers. Register one HAR per test. Testplane removes the replay when it releases the browser.
 
 ### Element commands
 

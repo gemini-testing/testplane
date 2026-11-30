@@ -56,6 +56,7 @@ export async function attachToBrowser(session: SessionOptions): Promise<Webdrive
     await existingBrowser.init(session, calibrator);
 
     existingBrowser.publicAPI.overwriteCommand("deleteSession", async originalCommand => {
+        await existingBrowser.quit();
         await originalCommand({ shutdownDriver: true });
 
         // force kill driver process by pid, because { shutdownDriver: true } in prev command doesn't work :(

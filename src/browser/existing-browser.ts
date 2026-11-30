@@ -4,6 +4,7 @@ import { attach, type AttachOptions, type ElementArray } from "@testplane/webdri
 import { sessionEnvironmentDetector } from "@testplane/wdio-utils";
 import { Browser, BrowserOpts } from "./browser";
 import { customCommandFileNames } from "./commands";
+import { addRouteFromHARCommand } from "./commands/routeFromHAR";
 import { Camera, PageMeta } from "./camera";
 import { type ClientBridge, build as buildClientBridge } from "./client-bridge";
 import * as history from "./history";
@@ -94,6 +95,7 @@ export class ExistingBrowser extends Browser {
     protected _cdp: CDP | null = null;
     protected _wsDriver: WSDriverRequestAgent | null = null;
     protected _tags: Set<string> = new Set();
+    private _stopHarReplay?: () => Promise<void>;
 
     constructor(config: Config, opts: BrowserOpts) {
         super(config, opts);
@@ -162,10 +164,17 @@ export class ExistingBrowser extends Browser {
         }
     }
 
-    quit(): void {
-        this._cdp?.close();
-        this._wsDriver?.close();
+    async quit(): Promise<void> {
         this._meta = this._initMeta();
+        try {
+            await this._stopHarReplay?.();
+        } catch (error) {
+            this.markAsBroken();
+            logger.warn(`Could not stop HAR replay in browser ${this.id}`, error);
+        } finally {
+            this._cdp?.close();
+            this._wsDriver?.close();
+        }
     }
 
     async prepareScreenshot(selectors: string[] | Rect[], opts: PrepareScreenshotOpts = {}): Promise<unknown> {
@@ -324,6 +333,7 @@ export class ExistingBrowser extends Browser {
 
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         customCommandFileNames.forEach(command => require(`./commands/${command}`).default(this));
+        this._stopHarReplay = addRouteFromHARCommand(this);
 
         super._addCommands();
     }

@@ -33,6 +33,9 @@ interface SetAutoAttachRequest {
 }
 
 export interface TargetEvents {
+    detachedFromTarget: {
+        sessionId: CDPSessionId;
+    };
     receivedMessageFromTarget: {
         sessionId: CDPSessionId;
         message: string;

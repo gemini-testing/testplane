@@ -17,6 +17,7 @@ export * from "./mock";
 export * as unstable from "./unstable";
 
 export type { SessionOptions } from "./browser/types";
+export type { RouteFromHAROptions } from "./browser/commands/routeFromHAR";
 
 export type {
     WdioBrowser,
