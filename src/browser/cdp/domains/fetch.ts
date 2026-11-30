@@ -181,8 +181,8 @@ export class CDFetch extends CDPEventEmitter<FetchEvents> {
     }
 
     /** @link https://chromedevtools.github.io/devtools-protocol/1-3/Fetch/#method-failRequest */
-    async failRequest(sessionId: CDPSessionId, params: FailRequestRequest): Promise<void> {
-        return this._connection.request("Fetch.failRequest", { sessionId, params });
+    async failRequest(sessionId: CDPSessionId, { requestId, reason }: FailRequestRequest): Promise<void> {
+        return this._connection.request("Fetch.failRequest", { sessionId, params: { requestId, errorReason: reason } });
     }
 
     /** @link https://chromedevtools.github.io/devtools-protocol/1-3/Fetch/#method-fulfillRequest */

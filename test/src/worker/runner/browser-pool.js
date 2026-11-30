@@ -183,5 +183,18 @@ describe("worker/browser-pool", () => {
 
             assert.calledOnce(browser.quit);
         });
+
+        it("waits for browser cleanup before making the session available again", async () => {
+            const browser = stubBrowser({ sessionId: "100500" });
+            let finishCleanup;
+            browser.quit.returns(new Promise(resolve => (finishCleanup = resolve)));
+
+            const release = createPool().freeBrowser(browser);
+            assert.notCalled(ipc.emit);
+
+            finishCleanup();
+            await release;
+            assert.calledOnceWith(ipc.emit, "worker.100500.freeBrowser", browser.state);
+        });
     });
 });

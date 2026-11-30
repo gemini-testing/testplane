@@ -5,6 +5,7 @@ import type { BrowserConfig } from "./../config/browser-config";
 import type { ExecutionThreadCtx, ExecutionThreadToolCtx } from "../types";
 import type { MoveCursorToCommand } from "./commands/moveCursorTo";
 import type { OpenAndWaitCommand } from "./commands/openAndWait";
+import type { RouteFromHAROptions } from "./commands/routeFromHAR";
 import type { Callstack } from "./history/callstack";
 import type { Test, Hook } from "../test-reader/test-object";
 import type { CaptureSnapshotOptions, CaptureSnapshotResult } from "./commands/captureDomSnapshot";
@@ -172,6 +173,9 @@ declare global {
             switchToRepl: (this: WebdriverIO.Browser, ctx?: Record<string, unknown>) => Promise<void>;
 
             clearSession: (this: WebdriverIO.Browser) => Promise<void>;
+
+            /** Replays HTTP responses from a HAR file in the current Chromium tab for this test. */
+            routeFromHAR(this: WebdriverIO.Browser, harPath: string, options?: RouteFromHAROptions): Promise<void>;
 
             waitForStaticToLoad: (
                 this: WebdriverIO.Browser,

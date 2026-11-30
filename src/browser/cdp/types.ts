@@ -371,6 +371,8 @@ export interface CDPNetworkRequest {
     headers: CDPNetworkHeaders;
     /** HTTP POST request data. */
     postData?: string;
+    /** Base64-encoded chunks of HTTP POST request data. */
+    postDataEntries?: { bytes?: string }[];
     /** True when the request has POST data. */
     hasPostData?: boolean;
     /** The mixed content type of the request. */

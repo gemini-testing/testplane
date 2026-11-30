@@ -1250,7 +1250,7 @@ describe("ExistingBrowser", () => {
             const browser = await initBrowser_();
             const pid = browser.meta.pid;
 
-            browser.quit();
+            await browser.quit();
 
             assert.equal(browser.meta.pid, pid);
         });
@@ -1258,7 +1258,7 @@ describe("ExistingBrowser", () => {
         it("should close opened CDP connection", async () => {
             const browser = await initBrowser_();
 
-            browser.quit();
+            await browser.quit();
 
             assert.calledOnceWith(CDPStub.close);
         });

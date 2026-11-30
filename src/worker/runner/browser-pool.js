@@ -36,15 +36,17 @@ module.exports = class BrowserPool {
             }
 
             browser.markAsBroken({ stubBrowserCommands: true });
-            this.freeBrowser(browser);
+            await this.freeBrowser(browser);
 
             throw Object.assign(error, { meta: browser.meta });
         }
     }
 
-    freeBrowser(browser) {
-        ipc.emit(`worker.${browser.sessionId}.freeBrowser`, browser.state);
-
-        browser.quit();
+    async freeBrowser(browser) {
+        try {
+            await browser.quit();
+        } finally {
+            ipc.emit(`worker.${browser.sessionId}.freeBrowser`, browser.state);
+        }
     }
 };
