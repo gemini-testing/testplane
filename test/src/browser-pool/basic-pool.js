@@ -371,7 +371,7 @@ describe("browser-pool/basic-pool", () => {
         assert.calledOnceWithExactly(operation.end);
     });
 
-    it("should emit SESSION_END before quitting if a SESSION_START listener fails", async () => {
+    it("should finalize browser if failed after start it", async () => {
         const publicAPI = {};
         const browser = stubBrowser("some-id", "some-version", publicAPI);
         NewBrowser.create.returns(browser);
