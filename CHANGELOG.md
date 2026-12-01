@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### 9.7.3 (2026-12-01)
+
+
+### Bug Fixes
+
+* emit SESSION_END on session startup rollback ([#1369](https://github.com/gemini-testing/testplane/issues/1369)) ([0f14b87](https://github.com/gemini-testing/testplane/commit/0f14b87ccfa997f01a72aca283d2f006dfcb4865))
+
 ### 9.7.2 (2026-11-25)
 
 ### 9.7.1 (2026-11-23)
