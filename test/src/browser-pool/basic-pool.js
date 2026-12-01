@@ -378,11 +378,16 @@ describe("browser-pool/basic-pool", () => {
 
         const emitter = new AsyncEmitter().on(Events.SESSION_START, () => Promise.reject(new Error("foo")));
 
+        const onSessionEnd = sandbox.stub();
+        emitter.on(Events.SESSION_END, onSessionEnd);
+
         const pool = mkPool_({ emitter });
 
         await assert.isRejected(pool.getBrowser(mkBrowserConfig_()), "foo");
 
+        assert.calledOnce(onSessionEnd);
         assert.calledOnce(browser.quit);
+        assert.callOrder(onSessionEnd, browser.quit);
     });
 
     describe("SESSION_START event", () => {
