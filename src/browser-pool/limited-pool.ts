@@ -3,7 +3,7 @@ import _ from "lodash";
 import yallist from "yallist";
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import { BrowserOpts, Pool, PoolObserver, PoolObserverOperation } from "./types";
+import { BrowserOpts, BrowserRelease, FreeBrowserOpts, Pool, PoolObserver, PoolObserverOperation } from "./types";
 import { CancelledError } from "./cancelled-error";
 import { buildCompositeBrowserId } from "./utils";
 import { Browser } from "../browser/browser";
@@ -75,7 +75,7 @@ export class LimitedPool implements Pool {
         }
     }
 
-    async freeBrowser(browser: Browser, opts: BrowserOpts = {}): Promise<void> {
+    async freeBrowser(browser: Browser, opts: FreeBrowserOpts = {}): Promise<void> {
         --this._requests;
         this._sampleState(browser.id);
 
@@ -85,13 +85,45 @@ export class LimitedPool implements Pool {
         const hasFreeSlots = this._launched < this._limit;
         const shouldFreeUnusedResource = this._isSpecificBrowserLimiter && this._launched > this._requests;
         const force = opts.force || shouldFreeUnusedResource;
-        const optsForFree = { force, compositeIdForNextRequest, hasFreeSlots };
+        const optsForFree: FreeBrowserOpts = { force, compositeIdForNextRequest, hasFreeSlots };
+        const matchesReleasedBrowser = (request?: QueueItem): boolean =>
+            request?.browserConfig.id === browser.id && request.opts.version === browser.version;
+        const launchNext = (): void => this._launchNextBrowser(browser.config);
+        let completeRelease: (() => void | Promise<void>) | null = launchNext;
+
+        const { deferRelease } = opts;
+        if (shouldFreeUnusedResource && !opts.force && deferRelease) {
+            optsForFree.deferRelease = (release): void => {
+                // Keep the profile slot reserved until the global limiter completes the release.
+                completeRelease = null;
+                deferRelease({
+                    canReuse: () => !this._lookAtNextRequest() && release.canReuse(),
+                    finish: reuse => this._finishRelease(release, reuse, launchNext),
+                });
+            };
+        } else if (!this._isSpecificBrowserLimiter && !force && matchesReleasedBrowser(nextRequest)) {
+            optsForFree.deferRelease = (release): void => {
+                completeRelease = (): Promise<void> => {
+                    const reuse = release.canReuse() && matchesReleasedBrowser(this._lookAtNextRequest());
+                    return this._finishRelease(release, reuse, launchNext);
+                };
+            };
+        }
 
         this.log(`free browser ${browser.fullId} with opts:${JSON.stringify(optsForFree)}`);
 
-        return this.underlyingPool
-            .freeBrowser(browser, optsForFree)
-            .finally(() => this._launchNextBrowser(browser.config));
+        return this.underlyingPool.freeBrowser(browser, optsForFree).finally(() => completeRelease?.());
+    }
+
+    private _finishRelease(release: BrowserRelease, reuse: boolean, launchNext: () => void): Promise<void> {
+        const finished = release.finish(reuse);
+        if (!reuse) {
+            return finished.finally(launchNext);
+        }
+
+        // The cache accepts the session synchronously. Dispatch now so only this request can claim it.
+        launchNext();
+        return finished;
     }
 
     cancel(error: Error = new CancelledError()): void {
