@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### 9.7.4 (2026-12-02)
+
+
+### Bug Fixes
+
+* **browser-pool:** reuse sessions under the global limit ([c37fb9e](https://github.com/gemini-testing/testplane/commit/c37fb9e20e87d1d3ef2a5f30a968bb491a024e86))
+
 ### 9.7.3 (2026-12-01)
 
 
