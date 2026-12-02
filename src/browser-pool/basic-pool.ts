@@ -205,6 +205,9 @@ export class BasicPool implements Pool, AsyncDisposable {
 
         this.log(`browser ${browser.fullId} started`);
 
+        cleanup.defer(async () => {
+            await this._emit(MasterEvents.SESSION_END, browser);
+        });
         await this._emit(MasterEvents.SESSION_START, browser);
 
         this._assertNotCancelled();
