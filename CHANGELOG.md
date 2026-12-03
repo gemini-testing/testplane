@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### 9.7.5 (2026-12-03)
+
+
+### Bug Fixes
+
+* update webdriverio to fix unhandled rejection in bidi attach ([#1372](https://github.com/gemini-testing/testplane/issues/1372)) ([942daa5](https://github.com/gemini-testing/testplane/commit/942daa52bcd3fcbf8f5c4fb0ca855169dce95d79))
+
 ### 9.7.4 (2026-12-02)
 
 
