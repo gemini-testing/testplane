@@ -1,4 +1,4 @@
-import { sortedLastIndex, memoize } from "lodash";
+import { sortedLastIndex, memoize, once } from "lodash";
 import { TraceMap, eachMapping, type EncodedSourceMap } from "@jridgewell/trace-mapping";
 import { createHash } from "node:crypto";
 import fs from "fs";
@@ -106,8 +106,11 @@ export const patchSourceMapSources = (sourceMap: EncodedSourceMap, sourceRoot?: 
     sourceMap.sourceRoot = sourceRoot || sourceMap.sourceRoot;
 
     for (let i = 0; i < sourceMap.sources.length; i++) {
-        if (sourceMap.sources[i] && isWebpackProtocol(sourceMap.sources[i] as string)) {
-            sourceMap.sources[i] = (sourceMap.sources[i] as string).slice(WEBPACK_PROTOCOL.length);
+        const source = sourceMap.sources[i];
+        if (source) {
+            // Bundler queries (e.g. icon.svg?raw) are not part of the original filename.
+            const [filename] = source.split("?", 1);
+            sourceMap.sources[i] = isWebpackProtocol(filename) ? filename.slice(WEBPACK_PROTOCOL.length) : filename;
         }
     }
 
@@ -127,7 +130,7 @@ const getSourceLineOffsetArray = (source: string): number[] => {
 };
 
 const getSourceMapRangesCacheKey = (...inputs: Array<string | null | undefined>): string => {
-    const version = "source-map-ranges:v2:";
+    const version = "source-map-ranges:v3:";
     const hash = createHash("sha256").update(version);
     const chunkSize = 64 * 1024;
 
@@ -305,6 +308,12 @@ const warnUnsupportedProtocol = memoize((protocol: string, dependency: string): 
     logger.warn(`Selectivity: Ignoring dependencies of unsupported protocol "${protocol}" (example: "${dependency}")`);
 });
 
+const warnUnresolvedSvg = once((dependency: string, cause: unknown): void => {
+    logger.warn(
+        `Selectivity: Ignoring unresolved SVG dependencies (example: "${dependency}"). ${cause}.\nConfigure builder svg source maps properly in order to enable svg selectivity.`,
+    );
+});
+
 /**
  * @param dependencies.css set of css dependency URI's
  * @param dependencies.js set of js dependency URI's
@@ -330,6 +339,7 @@ export const transformSourceDependencies = (
         dependency: string,
         typedResultSet: Set<string>,
         reason: SelectivityDependencyReason,
+        onUnsupportedProtocol: (protocol: string, path: string) => void = warnUnsupportedProtocol,
     ): void => {
         const fileUrlPath = softFileURLToPath(dependency);
 
@@ -359,7 +369,7 @@ export const transformSourceDependencies = (
         // URI originals can be mapped explicitly to real local files before suppression.
         // An identity mapper (or a URI-to-URI mapper) has not supplied a physical dependency.
         if (mappedProtocol) {
-            warnUnsupportedProtocol(mappedProtocol, dependencyRelativePath);
+            onUnsupportedProtocol(mappedProtocol, dependencyRelativePath);
             return;
         }
 
@@ -404,6 +414,17 @@ export const transformSourceDependencies = (
 
     if (jsDependencies) {
         for (const jsDependency of jsDependencies.values()) {
+            if (scope === "browser" && jsDependency.endsWith(".svg")) {
+                try {
+                    classifyDependency(jsDependency, jsSet, "browser-js-coverage", (protocol, dependency) =>
+                        warnUnresolvedSvg(dependency, `Unsupported protocol "${protocol}"`),
+                    );
+                } catch (error) {
+                    warnUnresolvedSvg(jsDependency, error);
+                }
+                continue;
+            }
+
             classifyDependency(
                 jsDependency,
                 jsSet,

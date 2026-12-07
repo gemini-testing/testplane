@@ -747,7 +747,7 @@ describe("CDP/Selectivity/Utils", () => {
 
             assert.deepEqual(result, { offset: [0, 8], filename: ["a.js", "b.js"] });
             const cacheKey = getCachedSelectivityFileStub.firstCall.args[1];
-            assert.match(cacheKey, /^source-map-ranges:v2:[a-f0-9]{64}$/);
+            assert.match(cacheKey, /^source-map-ranges:v3:[a-f0-9]{64}$/);
             assert.calledWith(getCachedSelectivityFileStub, "source-map-parse-result", cacheKey);
             assert.calledWith(setCachedSelectivityFileStub, "source-map-parse-result", cacheKey, sinon.match.string);
         });
@@ -764,7 +764,7 @@ describe("CDP/Selectivity/Utils", () => {
 
             assert.deepEqual(result, cached);
             assert.notCalled(stringifySpy);
-            assert.match(getCachedSelectivityFileStub.firstCall.args[1], /^source-map-ranges:v2:[a-f0-9]{64}$/);
+            assert.match(getCachedSelectivityFileStub.firstCall.args[1], /^source-map-ranges:v3:[a-f0-9]{64}$/);
             const inputUpdates = updateSpy.getCalls().filter(call => call.args[1] === "utf16le");
             assert.isAbove(inputUpdates.length, 3);
             assert.isTrue(inputUpdates.every(call => call.args[0].length <= 64 * 1024));
@@ -827,11 +827,11 @@ describe("CDP/Selectivity/Utils", () => {
             const source = "x".repeat(64 * 1024 - 1) + "\ud83d\ude00\ud800";
             const sourceMaps = mkSourceMaps(["unicode.js"], [[[0, 0, 0, 0]]]);
             const sourceRoot = "/\ud801/\ufffd";
-            const hash = createHash("sha256").update("source-map-ranges:v2:");
+            const hash = createHash("sha256").update("source-map-ranges:v3:");
             for (const input of [source, sourceMaps, sourceRoot]) {
                 hash.update(`string:${input.length}:`).update(input, "utf16le");
             }
-            const expectedKey = `source-map-ranges:v2:${hash.digest("hex")}`;
+            const expectedKey = `source-map-ranges:v3:${hash.digest("hex")}`;
             getCachedSelectivityFileStub.resolves('{"offset":[],"filename":[]}');
 
             await utilsReal.parseSourceMapRanges(source, sourceMaps, sourceRoot);
@@ -977,6 +977,34 @@ describe("CDP/Selectivity/Utils", () => {
             assert.throws(() => {
                 utils.transformSourceDependencies({ css: cssDeps, js: jsDeps, png: null }, null, "browser");
             }, /Selectivity: Couldn't find/);
+        });
+
+        it("should warn once across tests about unresolved SVG originals and keep the other JS dependencies", () => {
+            const warn = sandbox.stub(console, "warn");
+            fsStub.existsSync.returns(false);
+            fsStub.existsSync.withArgs("icons/found.svg").returns(true);
+            fsStub.existsSync.withArgs("src/app.js").returns(true);
+
+            for (const missing of ["missing.svg", "icons/another.svg", "https://example.com/remote.svg"]) {
+                const js = new Set([missing, "src/app.js", "icons/found.svg"]);
+                const result = utils.transformSourceDependencies({ css: null, js, png: null }, null, "browser");
+
+                assert.deepEqual(result.js, ["icons/found.svg", "src/app.js"]);
+            }
+
+            assert.calledOnce(warn);
+            assert.include(warn.firstCall.args.join(" "), "missing.svg");
+        });
+
+        it("should still throw for a missing JS original after an unresolved SVG", () => {
+            sandbox.stub(console, "warn");
+            fsStub.existsSync.returns(false);
+            const js = new Set(["missing.svg", "missing.js"]);
+
+            assert.throws(
+                () => utils.transformSourceDependencies({ css: null, js, png: null }, null, "browser"),
+                /Selectivity: Couldn't find "missing\.js"/,
+            );
         });
 
         it("should decode URI components", () => {

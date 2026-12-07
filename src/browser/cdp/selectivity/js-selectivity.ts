@@ -16,8 +16,20 @@ import type { CDPRuntimeScriptId, CDPScriptCoverage, CDPSessionId } from "../typ
 import type { SelectivityAssetState } from "./types";
 import type { SelectivityMapSourceMapUrlFn } from "../../../config/types";
 
-// Component originals retain their extensions in the source maps of compiled JavaScript.
-const SOURCE_CODE_EXTENSIONS = [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte"];
+// Components and SVGs compiled to JavaScript retain their original extensions in source maps.
+const SOURCE_CODE_EXTENSIONS = [
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".mjs",
+    ".cjs",
+    ".mts",
+    ".cts",
+    ".vue",
+    ".svelte",
+    ".svg",
+];
 
 const PRECISE_COVERAGE_PARAMS = { callCount: false, detailed: false, allowTriggeredUpdates: false } as const;
 
