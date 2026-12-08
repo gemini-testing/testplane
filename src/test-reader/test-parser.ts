@@ -88,7 +88,7 @@ export class TestParser extends EventEmitter {
         const { readFiles } = await import("./mocha-reader");
 
         const rand = Math.random();
-        const esmDecorator = (f: string): string => f + `?rand=${rand}`;
+        const esmDecorator = (fileUrl: URL): string => `${fileUrl}?rand=${rand}`;
         const isBrowserEnv = isRunInBrowserEnv(config);
         const profileTestFiles = this.#profiler.isEnabled(2);
         const effectiveRunnableOpts = profileTestFiles ? { ...runnableOpts, saveHookLocations: true } : runnableOpts;
