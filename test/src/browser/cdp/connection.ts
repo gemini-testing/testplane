@@ -1,7 +1,9 @@
+import { once } from "node:events";
 import { WebSocket, WebSocketServer } from "ws";
 import sinon, { type SinonStub, type SinonFakeTimers } from "sinon";
 import proxyquire from "proxyquire";
 import { CDPConnection } from "src/browser/cdp/connection";
+import { CDP_REQUEST_TIMEOUT } from "src/browser/cdp/constants";
 import { CDPError, CDPRequestError } from "src/browser/cdp/error";
 import type { CDPEvent, CDPErrorResponse, CDPRequest, CDPResponse } from "src/browser/cdp/types";
 import type { Browser } from "src/browser/types";
@@ -65,6 +67,9 @@ const createWsServer = (): StubWebSocketServer => {
                     );
                     break;
 
+                case "Profiler.takePreciseCoverage":
+                case "CSS.takeCoverageDelta":
+                case "CSS.stopRuleUsageTracking":
                 case "Flaky.Method": {
                     const respondAfter = params && "respondAfter" in params ? Number(params.respondAfter) : 3;
                     const message = params && "errorMessage" in params ? params.errorMessage : "error";
@@ -182,6 +187,37 @@ describe('"CDPConnection"', () => {
 
             await assert.isRejected(requestPromise, CDPRequestError, "serverErrorMessage");
         });
+
+        it("should not repeat Profiler.takePreciseCoverage after a timeout", async () => {
+            await connection.request("Successful.Method");
+            const requestSent = once(getWsServerConnection(), "message");
+            const request = connection.request("Profiler.takePreciseCoverage", {
+                params: { respondAfter: 1, dontAnswer: true },
+            });
+
+            await requestSent;
+
+            await Promise.all([
+                assert.isRejected(request, CDPRequestError, "Timed out while waiting for request"),
+                clock.tickAsync(CDP_REQUEST_TIMEOUT),
+            ]);
+            assert.strictEqual(wsServer?.requestsCounter, 2);
+        });
+
+        for (const method of ["CSS.takeCoverageDelta", "CSS.stopRuleUsageTracking", "Flaky.Method"] as const) {
+            it(`should retry ${method} after a timeout`, async () => {
+                await connection.request("Successful.Method");
+                const requestSent = once(getWsServerConnection(), "message");
+                const params = { respondAfter: 1, dontAnswer: true };
+                const request = connection.request<unknown>(method, { params });
+
+                await requestSent;
+
+                const [, response] = await Promise.all([clock.tickAsync(CDP_REQUEST_TIMEOUT), request]);
+                assert.deepEqual(response, { id: 3, params });
+                assert.strictEqual(wsServer?.requestsCounter, 3);
+            });
+        }
 
         it("should handle request with sessionId", async () => {
             const result = await connection.request<unknown>("Successful.Method", {

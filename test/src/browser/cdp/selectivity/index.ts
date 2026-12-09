@@ -680,6 +680,8 @@ describe("CDP/Selectivity", () => {
             jsSelectivityMock.stop.rejects(new Error("JS error"));
 
             await assert.isRejected(stopFn(mockTest, false), "JS error");
+
+            assert.notCalled(testDependenciesWriterMock.saveFor);
         });
 
         it("should fail the stop when flushPage errors on a page-start pause (never swallow)", async () => {
@@ -693,6 +695,8 @@ describe("CDP/Selectivity", () => {
 
             assert.calledWith(browserMock.cdp!.debugger.resume, "session-123");
             await assert.isRejected(stopFn(mockTest, false), "flush boom");
+
+            assert.notCalled(testDependenciesWriterMock.saveFor);
         });
 
         it("should NOT fail the stop on a page-start error when dropping", async () => {
