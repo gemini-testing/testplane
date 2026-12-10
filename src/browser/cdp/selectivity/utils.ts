@@ -237,20 +237,21 @@ export const extractSourceFilesDeps = (
                 continue;
             }
 
-            // Ignore full-file wrappers, counting unique originals rather than source-map transitions.
-            // Interleaved mappings such as beta.jsx -> shared.jsx -> beta.jsx still describe two files.
-            if (range.startOffset <= offset[0] && range.endOffset >= offset[offset.length - 1]) {
-                const filesCount = new Set(filename.filter(Boolean)).size;
-
-                if (filesCount > 2) {
-                    continue;
-                }
-            }
+            const isMultiSourceWrapper =
+                range.startOffset <= offset[0] &&
+                range.endOffset >= offset[offset.length - 1] &&
+                new Set(filename.filter(Boolean)).size > 2;
 
             const startIdx = Math.max(0, sortedLastIndex(offset, range.startOffset) - 1);
 
             for (let idx = startIdx; idx < offset.length && offset[idx] < range.endOffset; idx++) {
                 const sourceFile = filename[idx];
+
+                // Inlined SVG strings may have no coverage of their own outside the bundle wrapper.
+                // Other originals still need a more specific executed range.
+                if (isMultiSourceWrapper && !sourceFile.endsWith(".svg")) {
+                    continue;
+                }
 
                 if (sourceFile && (!sourceFilterFn || sourceFilterFn(sourceFile))) {
                     dependantSourceFiles.add(sourceFile);

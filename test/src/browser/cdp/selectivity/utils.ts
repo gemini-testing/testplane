@@ -491,6 +491,30 @@ describe("CDP/Selectivity/Utils", () => {
             assert.equal(result.size, 0);
         });
 
+        it("should retain only mapped SVGs inside the executed wrapper, respecting the source filter", () => {
+            const maps = {
+                offset: [0, 10, 20, 30, 40],
+                filename: ["app.js", "icon.svg", "excluded.svg", "render.js", "outside.svg"],
+            };
+            const result = utils.extractSourceFilesDeps(
+                maps,
+                mkCoverages([{ startOffset: 0, endOffset: 40 }]),
+                file => file !== "excluded.svg",
+            );
+
+            assert.sameMembers([...result], ["icon.svg"]);
+        });
+
+        it("should not retain an SVG from an unexecuted wrapper", () => {
+            const maps = { offset: [0, 10, 20], filename: ["icon.svg", "render.js", "app.js"] };
+            const result = utils.extractSourceFilesDeps(
+                maps,
+                mkCoverages([{ startOffset: 0, endOffset: 30, count: 0 }]),
+            );
+
+            assert.isEmpty([...result]);
+        });
+
         it("should still collect called modules after ignoring their full-span wrapper", () => {
             const result = utils.extractSourceFilesDeps(
                 parsedMaps,
