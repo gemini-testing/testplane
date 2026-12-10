@@ -2,6 +2,9 @@ import { strict as assert } from "assert";
 import { launchBrowser, attachToBrowser } from "../../../src/browser/standalone";
 import { BROWSER_CONFIG } from "./constants";
 
+const pageUrl =
+    "data:text/html,<title>Example Domain</title><p>This domain is for use in documentation examples without needing permission.</p>";
+
 const checkProcessExists = (pid: number): boolean => {
     try {
         process.kill(pid, 0);
@@ -30,7 +33,7 @@ describe("Standalone Browser E2E Tests", function () {
         assert.ok(browser, "Browser should be initialized");
         assert.ok(browser.sessionId, "Browser should have a valid session ID");
 
-        await browser.url("https://example.com");
+        await browser.url(pageUrl);
 
         const title = await browser.getTitle();
         assert.strictEqual(title, "Example Domain", "Page title should match");
@@ -42,7 +45,7 @@ describe("Standalone Browser E2E Tests", function () {
     it("should execute JavaScript in the browser", async function () {
         assert.ok(browser, "Browser should be available from previous test");
 
-        await browser.url("https://example.com");
+        await browser.url(pageUrl);
 
         const result = await browser.execute(() => {
             // This code runs in the browser
@@ -58,7 +61,7 @@ describe("Standalone Browser E2E Tests", function () {
     it("should take screenshots", async function () {
         assert.ok(browser, "Browser should be available from previous test");
 
-        await browser.url("https://example.com");
+        await browser.url(pageUrl);
 
         const screenshotBuffer = await browser.takeScreenshot();
         assert.ok(screenshotBuffer, "Should be able to take a screenshot");
@@ -69,7 +72,7 @@ describe("Standalone Browser E2E Tests", function () {
 
     it("attach to browser works", async function () {
         browser = await launchBrowser(BROWSER_CONFIG);
-        await browser.url("https://example.com");
+        await browser.url(pageUrl);
         const driverPid = (await browser.getDriverPid!()) as number;
 
         const attachedBrowser = await attachToBrowser({
@@ -82,12 +85,12 @@ describe("Standalone Browser E2E Tests", function () {
             driverPid,
         });
 
-        await attachedBrowser.url("https://yandex.com/");
+        await attachedBrowser.url("about:blank");
 
         const url = await browser.getUrl();
 
         // Check that change url in attached browser change url in original browser
-        assert.strictEqual(url, "https://yandex.com/");
+        assert.strictEqual(url, "about:blank");
 
         // Check that browser process exist
         assert.strictEqual(checkProcessExists(driverPid), true);
