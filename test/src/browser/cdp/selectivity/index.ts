@@ -318,6 +318,28 @@ describe("CDP/Selectivity", () => {
             assert.calledWith(browserMock.cdp!.profiler.enable, "session-123");
         });
 
+        it("should drop both collectors and detach the session if CSS startup fails after JS starts", async () => {
+            cssSelectivityMock.start.rejects(new Error("CSS.enable failed"));
+
+            await assert.isRejected(startSelectivity(browserMock as unknown as ExistingBrowser), /CSS\.enable failed/);
+
+            assert.calledOnce(jsSelectivityMock.start);
+            assert.calledOnceWithExactly(cssSelectivityMock.stop, true);
+            assert.calledOnceWithExactly(jsSelectivityMock.stop, true);
+            assert.calledOnceWithExactly(browserMock.cdp!.target.detachFromTarget, "session-123");
+        });
+
+        it("should preserve a domain startup error even if detaching the session fails", async () => {
+            const cdp = browserMock.cdp!;
+            cdp.dom.enable.rejects(new Error("DOM.enable failed"));
+            cdp.target.detachFromTarget.rejects(new Error("Detach failed"));
+
+            await assert.isRejected(startSelectivity(browserMock as unknown as ExistingBrowser), /DOM\.enable failed/);
+
+            assert.notCalled(jsSelectivityMock.start);
+            assert.calledOnceWithExactly(cdp.target.detachFromTarget, "session-123");
+        });
+
         it("should register debugger paused handler and add beforeunload script", async () => {
             await startSelectivity(browserMock as unknown as ExistingBrowser);
 
