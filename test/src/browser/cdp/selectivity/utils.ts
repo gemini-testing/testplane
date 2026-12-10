@@ -1007,6 +1007,20 @@ describe("CDP/Selectivity/Utils", () => {
             );
         });
 
+        it("should propagate a mapper failure for an existing SVG without warning", () => {
+            const warn = sandbox.stub(console, "warn");
+            const error = new Error("SVG mapper failed");
+            const mapper = sandbox.stub().throws(error);
+            const js = new Set(["icons/found.svg"]);
+            fsStub.existsSync.returns(true);
+
+            assert.throws(
+                () => utils.transformSourceDependencies({ css: null, js, png: null }, mapper, "browser"),
+                error,
+            );
+            assert.notCalled(warn);
+        });
+
         it("should decode URI components", () => {
             const cssDeps = new Set(["src/file%20with%20spaces.css"]);
             const jsDeps = new Set<string>();

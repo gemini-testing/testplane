@@ -288,10 +288,22 @@ const getProtocol = (fileUrlLikePath: string): string | null => {
 
 export const isDataProtocol = (fileUrlLikePath: string): boolean => fileUrlLikePath.startsWith("data:");
 
-const ensurePosixRelativeDependencyPathExists = (posixRelativePath: string): void => {
+const warnUnresolvedSvg = once((dependency: string, cause: string): void => {
+    logger.warn(
+        `Selectivity: Ignoring unresolved SVG dependencies (example: "${dependency}"). ${cause}.\nConfigure builder svg source maps properly in order to enable svg selectivity.`,
+    );
+});
+
+const addExistingDependency = (result: Set<string>, posixRelativePath: string, svgOriginal: string | null): void => {
     const relativePath = posixRelativePath.replaceAll(path.posix.sep, path.sep);
 
     if (fs.existsSync(relativePath)) {
+        result.add(posixRelativePath);
+        return;
+    }
+
+    if (svgOriginal) {
+        warnUnresolvedSvg(svgOriginal, `Couldn't find "${relativePath}"`);
         return;
     }
 
@@ -306,12 +318,6 @@ const ensurePosixRelativeDependencyPathExists = (posixRelativePath: string): voi
 
 const warnUnsupportedProtocol = memoize((protocol: string, dependency: string): void => {
     logger.warn(`Selectivity: Ignoring dependencies of unsupported protocol "${protocol}" (example: "${dependency}")`);
-});
-
-const warnUnresolvedSvg = once((dependency: string, cause: unknown): void => {
-    logger.warn(
-        `Selectivity: Ignoring unresolved SVG dependencies (example: "${dependency}"). ${cause}.\nConfigure builder svg source maps properly in order to enable svg selectivity.`,
-    );
 });
 
 /**
@@ -339,8 +345,8 @@ export const transformSourceDependencies = (
         dependency: string,
         typedResultSet: Set<string>,
         reason: SelectivityDependencyReason,
-        onUnsupportedProtocol: (protocol: string, path: string) => void = warnUnsupportedProtocol,
     ): void => {
+        const svgOriginal = reason === "browser-js-coverage" && dependency.endsWith(".svg") ? dependency : null;
         const fileUrlPath = softFileURLToPath(dependency);
 
         // fileURLToPath already decodes URL escapes. Ordinary paths retain one decode.
@@ -369,15 +375,18 @@ export const transformSourceDependencies = (
         // URI originals can be mapped explicitly to real local files before suppression.
         // An identity mapper (or a URI-to-URI mapper) has not supplied a physical dependency.
         if (mappedProtocol) {
-            onUnsupportedProtocol(mappedProtocol, dependencyRelativePath);
+            if (svgOriginal) {
+                warnUnresolvedSvg(svgOriginal, `Unsupported protocol "${mappedProtocol}"`);
+            } else {
+                warnUnsupportedProtocol(mappedProtocol, dependencyRelativePath);
+            }
             return;
         }
 
         const nodeModulesLabelPos = dependencyRelativePath.indexOf(nodeModulesLabel);
 
         if (nodeModulesLabelPos === -1) {
-            ensurePosixRelativeDependencyPathExists(dependencyRelativePath);
-            typedResultSet.add(dependencyRelativePath);
+            addExistingDependency(typedResultSet, dependencyRelativePath, svgOriginal);
             return;
         }
 
@@ -394,14 +403,10 @@ export const transformSourceDependencies = (
         }
 
         if (moduleEndPos === -1) {
-            ensurePosixRelativeDependencyPathExists(dependencyRelativePath);
-            typedResultSet.add(dependencyRelativePath);
+            addExistingDependency(typedResultSet, dependencyRelativePath, svgOriginal);
         } else {
             const modulePath = dependencyRelativePath.slice(0, moduleEndPos);
-
-            ensurePosixRelativeDependencyPathExists(modulePath);
-
-            modulesSet.add(modulePath);
+            addExistingDependency(modulesSet, modulePath, svgOriginal);
         }
     };
 
@@ -414,17 +419,6 @@ export const transformSourceDependencies = (
 
     if (jsDependencies) {
         for (const jsDependency of jsDependencies.values()) {
-            if (scope === "browser" && jsDependency.endsWith(".svg")) {
-                try {
-                    classifyDependency(jsDependency, jsSet, "browser-js-coverage", (protocol, dependency) =>
-                        warnUnresolvedSvg(dependency, `Unsupported protocol "${protocol}"`),
-                    );
-                } catch (error) {
-                    warnUnresolvedSvg(jsDependency, error);
-                }
-                continue;
-            }
-
             classifyDependency(
                 jsDependency,
                 jsSet,
