@@ -75,7 +75,6 @@ describe("CDP/Selectivity", () => {
                 setAutoAttach: SinonStub;
             };
             dom: { enable: SinonStub };
-            css: { enable: SinonStub };
             debugger: { enable: SinonStub; on: SinonStub; off: SinonStub; resume: SinonStub };
             page: { enable: SinonStub; addScriptToEvaluateOnNewDocument: SinonStub; on: SinonStub; off: SinonStub };
             profiler: { enable: SinonStub };
@@ -176,7 +175,6 @@ describe("CDP/Selectivity", () => {
                     setAutoAttach: sandbox.stub().resolves(),
                 },
                 dom: { enable: sandbox.stub().resolves() },
-                css: { enable: sandbox.stub().resolves() },
                 debugger: {
                     enable: sandbox.stub().resolves(),
                     on: sandbox.stub(),
@@ -311,7 +309,6 @@ describe("CDP/Selectivity", () => {
             await startSelectivity(browserMock as unknown as ExistingBrowser);
 
             assert.calledWith(browserMock.cdp!.dom.enable, "session-123");
-            assert.calledWith(browserMock.cdp!.css.enable, "session-123");
             assert.calledWith(browserMock.cdp!.target.setAutoAttach, "session-123", {
                 autoAttach: true,
                 waitForDebuggerOnStart: false,
@@ -319,6 +316,28 @@ describe("CDP/Selectivity", () => {
             assert.calledWith(browserMock.cdp!.debugger.enable, "session-123");
             assert.calledWith(browserMock.cdp!.page.enable, "session-123");
             assert.calledWith(browserMock.cdp!.profiler.enable, "session-123");
+        });
+
+        it("should drop both collectors and detach the session if CSS startup fails after JS starts", async () => {
+            cssSelectivityMock.start.rejects(new Error("CSS.enable failed"));
+
+            await assert.isRejected(startSelectivity(browserMock as unknown as ExistingBrowser), /CSS\.enable failed/);
+
+            assert.calledOnce(jsSelectivityMock.start);
+            assert.calledOnceWithExactly(cssSelectivityMock.stop, true);
+            assert.calledOnceWithExactly(jsSelectivityMock.stop, true);
+            assert.calledOnceWithExactly(browserMock.cdp!.target.detachFromTarget, "session-123");
+        });
+
+        it("should preserve a domain startup error even if detaching the session fails", async () => {
+            const cdp = browserMock.cdp!;
+            cdp.dom.enable.rejects(new Error("DOM.enable failed"));
+            cdp.target.detachFromTarget.rejects(new Error("Detach failed"));
+
+            await assert.isRejected(startSelectivity(browserMock as unknown as ExistingBrowser), /DOM\.enable failed/);
+
+            assert.notCalled(jsSelectivityMock.start);
+            assert.calledOnceWithExactly(cdp.target.detachFromTarget, "session-123");
         });
 
         it("should register debugger paused handler and add beforeunload script", async () => {

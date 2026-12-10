@@ -186,25 +186,6 @@ export const startSelectivity = async (browser: ExistingBrowser): Promise<StopSe
     const cssSelectivity = new CSSSelectivity(cdp, cdpSessionId, wdSessionId, sourceRoot, mapSourceMapUrl);
     const jsSelectivity = new JSSelectivity(cdp, cdpSessionId, sourceRoot, mapSourceMapUrl);
 
-    await Promise.all([
-        cdp.dom.enable(cdpSessionId).then(() => cdp.css.enable(cdpSessionId)),
-        cdp.target.setAutoAttach(cdpSessionId, { autoAttach: true, waitForDebuggerOnStart: false }),
-        cdp.debugger.enable(cdpSessionId),
-        cdp.page.enable(cdpSessionId),
-        cdp.profiler.enable(cdpSessionId),
-    ]);
-
-    await Promise.allSettled([cssSelectivity.start(), jsSelectivity.start()]).then(async ([css, js]) => {
-        if (css.status === "rejected" || js.status === "rejected") {
-            await Promise.all([cssSelectivity.stop(true), jsSelectivity.stop(true)]);
-
-            const originalError =
-                css.status === "rejected" ? css.reason : js.status === "rejected" ? js.reason : "unknown reason";
-
-            throw new Error(["Selectivity: Couldn't start selectivity:", String(originalError)].join("\n"));
-        }
-    });
-
     let pageSwitchPromise: Promise<void> = Promise.resolve();
     let debuggerPauseGeneration = 0;
     let isSelectivityStopped = false;
@@ -268,9 +249,23 @@ export const startSelectivity = async (browser: ExistingBrowser): Promise<StopSe
         });
     };
 
-    cdp.debugger.on("paused", debuggerPausedFn);
-
     try {
+        await Promise.all([
+            cdp.dom.enable(cdpSessionId),
+            cdp.target.setAutoAttach(cdpSessionId, { autoAttach: true, waitForDebuggerOnStart: false }),
+            cdp.debugger.enable(cdpSessionId),
+            cdp.page.enable(cdpSessionId),
+            cdp.profiler.enable(cdpSessionId),
+        ]);
+
+        const collectors = await Promise.allSettled([cssSelectivity.start(), jsSelectivity.start()]);
+        for (const result of collectors) {
+            if (result.status === "rejected") {
+                throw new Error(`Selectivity: Couldn't start selectivity:\n${String(result.reason)}`);
+            }
+        }
+
+        cdp.debugger.on("paused", debuggerPausedFn);
         await Promise.all([
             cdp.page.addScriptToEvaluateOnNewDocument(cdpSessionId, { source: coverageHooksScripts.newDocument }),
             cdp.runtime
