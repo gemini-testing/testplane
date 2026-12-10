@@ -731,6 +731,18 @@ describe("CDP/Selectivity/Utils", () => {
             assert.notCalled(setCachedSelectivityFileStub);
         });
 
+        it("should strip the query only from SVG originals in a JS source map", async () => {
+            const sources = ["webpack://icons/icon.svg?raw", "app.js?loader", "virtual?file=icon.svg?raw"];
+            const sourceMap = mkSourceMaps(
+                sources,
+                sources.map((_, i) => [[0, i, 0, 0]]),
+            );
+
+            const { filename } = await utilsReal.parseSourceMapRanges("a\nb\nc", sourceMap, "");
+
+            assert.deepEqual(filename, ["icons/icon.svg", "app.js?loader", "virtual?file=icon.svg?raw"]);
+        });
+
         it("should build sorted segment boundaries, coalescing consecutive same-source mappings", async () => {
             const source = "AAA\nBBB\nCCC\nDDD";
             const sourceMaps = mkSourceMaps(

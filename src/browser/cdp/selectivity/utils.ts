@@ -107,10 +107,8 @@ export const patchSourceMapSources = (sourceMap: EncodedSourceMap, sourceRoot?: 
 
     for (let i = 0; i < sourceMap.sources.length; i++) {
         const source = sourceMap.sources[i];
-        if (source) {
-            // Bundler queries (e.g. icon.svg?raw) are not part of the original filename.
-            const [filename] = source.split("?", 1);
-            sourceMap.sources[i] = isWebpackProtocol(filename) ? filename.slice(WEBPACK_PROTOCOL.length) : filename;
+        if (source && isWebpackProtocol(source)) {
+            sourceMap.sources[i] = source.slice(WEBPACK_PROTOCOL.length);
         }
     }
 
@@ -172,6 +170,11 @@ export const parseSourceMapRanges = async (
 
     const lineOffsetArray = getSourceLineOffsetArray(source);
     const sourceMapsParsed = patchSourceMapSources(JSON.parse(sourceMaps), sourceRoot);
+    // JS loaders can expose an SVG as icon.svg?raw. Other originals keep their identifiers.
+    sourceMapsParsed.sources = sourceMapsParsed.sources.map(source => {
+        const query = source?.indexOf("?") ?? -1;
+        return query !== -1 && source?.endsWith(".svg", query) ? source.slice(0, query) : source;
+    });
     const traceMap = new TraceMap(sourceMapsParsed);
 
     const result: ParsedSourceMapRanges = {
