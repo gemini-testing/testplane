@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## 9.8.0 (2026-12-10)
+
+
+### Features
+
+* **selectivity:** track SVG originals in JavaScript coverage ([#1373](https://github.com/gemini-testing/testplane/issues/1373)) ([07a145c](https://github.com/gemini-testing/testplane/commit/07a145c6cd629df96eaa791ac11c1a418b47bd47))
+
 ### 9.7.5 (2026-12-03)
 
 
