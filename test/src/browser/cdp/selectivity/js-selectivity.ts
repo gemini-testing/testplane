@@ -1189,7 +1189,7 @@ describe("CDP/Selectivity/JSSelectivity", () => {
             }).JSSelectivity;
         });
 
-        const originals = [
+        const originals: Array<{ extension: string; query?: string; contents: string; supported: boolean }> = [
             ...[".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"].map(extension => ({
                 extension,
                 contents: "export function render() { return 'used'; }",
@@ -1197,19 +1197,21 @@ describe("CDP/Selectivity/JSSelectivity", () => {
             })),
             { extension: ".vue", contents: "<template><p>used</p></template>", supported: true },
             { extension: ".svelte", contents: "<p>used</p>", supported: true },
+            { extension: ".svg", contents: "<svg><title>used</title></svg>", supported: true },
+            { extension: ".svg", query: "?raw", contents: "<svg><title>used</title></svg>", supported: true },
             { extension: ".css", contents: "p { color: red; }", supported: false },
             { extension: ".json", contents: '{"text":"used"}', supported: false },
         ];
 
-        for (const { extension, contents, supported } of originals) {
-            it(`should ${supported ? "collect only executed" : "exclude"} ${extension} originals`, async () => {
+        for (const { extension, contents, supported, query = "" } of originals) {
+            it(`should ${supported ? "collect only executed" : "exclude"} ${extension}${query} originals`, async () => {
                 const sourceUrl = "http://example.com/components.js";
                 const usedCode = "function renderUsed() { return 'used'; }";
                 const unusedCode = "function renderUnused() { return 'unused'; }";
                 const source = `${usedCode}\n${unusedCode}`;
                 const sourceMap = JSON.stringify({
                     version: 3,
-                    sources: [`src/Used${extension}`, `src/Unused${extension}`],
+                    sources: [`src/Used${extension}${query}`, `src/Unused${extension}${query}`],
                     sourcesContent: [contents, contents.replace("used", "unused")],
                     names: [],
                     mappings: "AAAA;ACAA",

@@ -129,6 +129,23 @@ describe("CDP/Selectivity/CSSSelectivity source-root compatibility", () => {
         });
     });
 
+    it("should let the mapper distinguish CSS originals that differ only by query", async () => {
+        const themes = new Map<string, string>();
+        for (const name of ["light.css", "dark.css"]) {
+            const file = path.join(project, name);
+            fs.writeFileSync(file, "");
+            themes.set(`theme?file=${name}`, relative(file));
+        }
+        const css = await collect({ sources: [...themes.keys()] });
+        const result = transformSourceDependencies(
+            { css, js: null, png: null },
+            ({ relativePath }) => themes.get(relativePath) ?? false,
+            "browser",
+        );
+
+        assert.sameMembers(result.css, [...themes.values()]);
+    });
+
     it("should preserve a genuine existing absolute original with a relative configured root", async () => {
         const dependencies = await collect({ sources: [original], configuredRoot: "dist" });
 

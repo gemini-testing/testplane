@@ -491,6 +491,30 @@ describe("CDP/Selectivity/Utils", () => {
             assert.equal(result.size, 0);
         });
 
+        it("should retain only mapped SVGs inside the executed wrapper, respecting the source filter", () => {
+            const maps = {
+                offset: [0, 10, 20, 30, 40],
+                filename: ["app.js", "icon.svg", "excluded.svg", "render.js", "outside.svg"],
+            };
+            const result = utils.extractSourceFilesDeps(
+                maps,
+                mkCoverages([{ startOffset: 0, endOffset: 40 }]),
+                file => file !== "excluded.svg",
+            );
+
+            assert.sameMembers([...result], ["icon.svg"]);
+        });
+
+        it("should not retain an SVG from an unexecuted wrapper", () => {
+            const maps = { offset: [0, 10, 20], filename: ["icon.svg", "render.js", "app.js"] };
+            const result = utils.extractSourceFilesDeps(
+                maps,
+                mkCoverages([{ startOffset: 0, endOffset: 30, count: 0 }]),
+            );
+
+            assert.isEmpty([...result]);
+        });
+
         it("should still collect called modules after ignoring their full-span wrapper", () => {
             const result = utils.extractSourceFilesDeps(
                 parsedMaps,
@@ -731,6 +755,18 @@ describe("CDP/Selectivity/Utils", () => {
             assert.notCalled(setCachedSelectivityFileStub);
         });
 
+        it("should strip the query only from SVG originals in a JS source map", async () => {
+            const sources = ["webpack://icons/icon.svg?raw", "app.js?loader", "virtual?file=icon.svg?raw"];
+            const sourceMap = mkSourceMaps(
+                sources,
+                sources.map((_, i) => [[0, i, 0, 0]]),
+            );
+
+            const { filename } = await utilsReal.parseSourceMapRanges("a\nb\nc", sourceMap, "");
+
+            assert.deepEqual(filename, ["icons/icon.svg", "app.js?loader", "virtual?file=icon.svg?raw"]);
+        });
+
         it("should build sorted segment boundaries, coalescing consecutive same-source mappings", async () => {
             const source = "AAA\nBBB\nCCC\nDDD";
             const sourceMaps = mkSourceMaps(
@@ -747,7 +783,7 @@ describe("CDP/Selectivity/Utils", () => {
 
             assert.deepEqual(result, { offset: [0, 8], filename: ["a.js", "b.js"] });
             const cacheKey = getCachedSelectivityFileStub.firstCall.args[1];
-            assert.match(cacheKey, /^source-map-ranges:v2:[a-f0-9]{64}$/);
+            assert.match(cacheKey, /^source-map-ranges:v3:[a-f0-9]{64}$/);
             assert.calledWith(getCachedSelectivityFileStub, "source-map-parse-result", cacheKey);
             assert.calledWith(setCachedSelectivityFileStub, "source-map-parse-result", cacheKey, sinon.match.string);
         });
@@ -764,7 +800,7 @@ describe("CDP/Selectivity/Utils", () => {
 
             assert.deepEqual(result, cached);
             assert.notCalled(stringifySpy);
-            assert.match(getCachedSelectivityFileStub.firstCall.args[1], /^source-map-ranges:v2:[a-f0-9]{64}$/);
+            assert.match(getCachedSelectivityFileStub.firstCall.args[1], /^source-map-ranges:v3:[a-f0-9]{64}$/);
             const inputUpdates = updateSpy.getCalls().filter(call => call.args[1] === "utf16le");
             assert.isAbove(inputUpdates.length, 3);
             assert.isTrue(inputUpdates.every(call => call.args[0].length <= 64 * 1024));
@@ -827,11 +863,11 @@ describe("CDP/Selectivity/Utils", () => {
             const source = "x".repeat(64 * 1024 - 1) + "\ud83d\ude00\ud800";
             const sourceMaps = mkSourceMaps(["unicode.js"], [[[0, 0, 0, 0]]]);
             const sourceRoot = "/\ud801/\ufffd";
-            const hash = createHash("sha256").update("source-map-ranges:v2:");
+            const hash = createHash("sha256").update("source-map-ranges:v3:");
             for (const input of [source, sourceMaps, sourceRoot]) {
                 hash.update(`string:${input.length}:`).update(input, "utf16le");
             }
-            const expectedKey = `source-map-ranges:v2:${hash.digest("hex")}`;
+            const expectedKey = `source-map-ranges:v3:${hash.digest("hex")}`;
             getCachedSelectivityFileStub.resolves('{"offset":[],"filename":[]}');
 
             await utilsReal.parseSourceMapRanges(source, sourceMaps, sourceRoot);
@@ -977,6 +1013,48 @@ describe("CDP/Selectivity/Utils", () => {
             assert.throws(() => {
                 utils.transformSourceDependencies({ css: cssDeps, js: jsDeps, png: null }, null, "browser");
             }, /Selectivity: Couldn't find/);
+        });
+
+        it("should warn once across tests about unresolved SVG originals and keep the other JS dependencies", () => {
+            const warn = sandbox.stub(console, "warn");
+            fsStub.existsSync.returns(false);
+            fsStub.existsSync.withArgs("icons/found.svg").returns(true);
+            fsStub.existsSync.withArgs("src/app.js").returns(true);
+
+            for (const missing of ["missing.svg", "icons/another.svg", "https://example.com/remote.svg"]) {
+                const js = new Set([missing, "src/app.js", "icons/found.svg"]);
+                const result = utils.transformSourceDependencies({ css: null, js, png: null }, null, "browser");
+
+                assert.deepEqual(result.js, ["icons/found.svg", "src/app.js"]);
+            }
+
+            assert.calledOnce(warn);
+            assert.include(warn.firstCall.args.join(" "), "missing.svg");
+        });
+
+        it("should still throw for a missing JS original after an unresolved SVG", () => {
+            sandbox.stub(console, "warn");
+            fsStub.existsSync.returns(false);
+            const js = new Set(["missing.svg", "missing.js"]);
+
+            assert.throws(
+                () => utils.transformSourceDependencies({ css: null, js, png: null }, null, "browser"),
+                /Selectivity: Couldn't find "missing\.js"/,
+            );
+        });
+
+        it("should propagate a mapper failure for an existing SVG without warning", () => {
+            const warn = sandbox.stub(console, "warn");
+            const error = new Error("SVG mapper failed");
+            const mapper = sandbox.stub().throws(error);
+            const js = new Set(["icons/found.svg"]);
+            fsStub.existsSync.returns(true);
+
+            assert.throws(
+                () => utils.transformSourceDependencies({ css: null, js, png: null }, mapper, "browser"),
+                error,
+            );
+            assert.notCalled(warn);
         });
 
         it("should decode URI components", () => {

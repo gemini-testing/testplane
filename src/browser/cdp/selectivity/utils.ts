@@ -1,4 +1,4 @@
-import { sortedLastIndex, memoize } from "lodash";
+import { sortedLastIndex, memoize, once } from "lodash";
 import { TraceMap, eachMapping, type EncodedSourceMap } from "@jridgewell/trace-mapping";
 import { createHash } from "node:crypto";
 import fs from "fs";
@@ -106,8 +106,9 @@ export const patchSourceMapSources = (sourceMap: EncodedSourceMap, sourceRoot?: 
     sourceMap.sourceRoot = sourceRoot || sourceMap.sourceRoot;
 
     for (let i = 0; i < sourceMap.sources.length; i++) {
-        if (sourceMap.sources[i] && isWebpackProtocol(sourceMap.sources[i] as string)) {
-            sourceMap.sources[i] = (sourceMap.sources[i] as string).slice(WEBPACK_PROTOCOL.length);
+        const source = sourceMap.sources[i];
+        if (source && isWebpackProtocol(source)) {
+            sourceMap.sources[i] = source.slice(WEBPACK_PROTOCOL.length);
         }
     }
 
@@ -127,7 +128,7 @@ const getSourceLineOffsetArray = (source: string): number[] => {
 };
 
 const getSourceMapRangesCacheKey = (...inputs: Array<string | null | undefined>): string => {
-    const version = "source-map-ranges:v2:";
+    const version = "source-map-ranges:v3:";
     const hash = createHash("sha256").update(version);
     const chunkSize = 64 * 1024;
 
@@ -169,6 +170,11 @@ export const parseSourceMapRanges = async (
 
     const lineOffsetArray = getSourceLineOffsetArray(source);
     const sourceMapsParsed = patchSourceMapSources(JSON.parse(sourceMaps), sourceRoot);
+    // JS loaders can expose an SVG as icon.svg?raw. Other originals keep their identifiers.
+    sourceMapsParsed.sources = sourceMapsParsed.sources.map(source => {
+        const query = source?.indexOf("?") ?? -1;
+        return query !== -1 && source?.endsWith(".svg", query) ? source.slice(0, query) : source;
+    });
     const traceMap = new TraceMap(sourceMapsParsed);
 
     const result: ParsedSourceMapRanges = {
@@ -231,20 +237,21 @@ export const extractSourceFilesDeps = (
                 continue;
             }
 
-            // Ignore full-file wrappers, counting unique originals rather than source-map transitions.
-            // Interleaved mappings such as beta.jsx -> shared.jsx -> beta.jsx still describe two files.
-            if (range.startOffset <= offset[0] && range.endOffset >= offset[offset.length - 1]) {
-                const filesCount = new Set(filename.filter(Boolean)).size;
-
-                if (filesCount > 2) {
-                    continue;
-                }
-            }
+            const isMultiSourceWrapper =
+                range.startOffset <= offset[0] &&
+                range.endOffset >= offset[offset.length - 1] &&
+                new Set(filename.filter(Boolean)).size > 2;
 
             const startIdx = Math.max(0, sortedLastIndex(offset, range.startOffset) - 1);
 
             for (let idx = startIdx; idx < offset.length && offset[idx] < range.endOffset; idx++) {
                 const sourceFile = filename[idx];
+
+                // Inlined SVG strings may have no coverage of their own outside the bundle wrapper.
+                // Other originals still need a more specific executed range.
+                if (isMultiSourceWrapper && !sourceFile.endsWith(".svg")) {
+                    continue;
+                }
 
                 if (sourceFile && (!sourceFilterFn || sourceFilterFn(sourceFile))) {
                     dependantSourceFiles.add(sourceFile);
@@ -285,10 +292,22 @@ const getProtocol = (fileUrlLikePath: string): string | null => {
 
 export const isDataProtocol = (fileUrlLikePath: string): boolean => fileUrlLikePath.startsWith("data:");
 
-const ensurePosixRelativeDependencyPathExists = (posixRelativePath: string): void => {
+const warnUnresolvedSvg = once((dependency: string, cause: string): void => {
+    logger.warn(
+        `Selectivity: Ignoring unresolved SVG dependencies (example: "${dependency}"). ${cause}.\nConfigure builder svg source maps properly in order to enable svg selectivity.`,
+    );
+});
+
+const addExistingDependency = (result: Set<string>, posixRelativePath: string, svgOriginal: string | null): void => {
     const relativePath = posixRelativePath.replaceAll(path.posix.sep, path.sep);
 
     if (fs.existsSync(relativePath)) {
+        result.add(posixRelativePath);
+        return;
+    }
+
+    if (svgOriginal) {
+        warnUnresolvedSvg(svgOriginal, `Couldn't find "${relativePath}"`);
         return;
     }
 
@@ -331,6 +350,7 @@ export const transformSourceDependencies = (
         typedResultSet: Set<string>,
         reason: SelectivityDependencyReason,
     ): void => {
+        const svgOriginal = reason === "browser-js-coverage" && dependency.endsWith(".svg") ? dependency : null;
         const fileUrlPath = softFileURLToPath(dependency);
 
         // fileURLToPath already decodes URL escapes. Ordinary paths retain one decode.
@@ -359,15 +379,18 @@ export const transformSourceDependencies = (
         // URI originals can be mapped explicitly to real local files before suppression.
         // An identity mapper (or a URI-to-URI mapper) has not supplied a physical dependency.
         if (mappedProtocol) {
-            warnUnsupportedProtocol(mappedProtocol, dependencyRelativePath);
+            if (svgOriginal) {
+                warnUnresolvedSvg(svgOriginal, `Unsupported protocol "${mappedProtocol}"`);
+            } else {
+                warnUnsupportedProtocol(mappedProtocol, dependencyRelativePath);
+            }
             return;
         }
 
         const nodeModulesLabelPos = dependencyRelativePath.indexOf(nodeModulesLabel);
 
         if (nodeModulesLabelPos === -1) {
-            ensurePosixRelativeDependencyPathExists(dependencyRelativePath);
-            typedResultSet.add(dependencyRelativePath);
+            addExistingDependency(typedResultSet, dependencyRelativePath, svgOriginal);
             return;
         }
 
@@ -384,14 +407,10 @@ export const transformSourceDependencies = (
         }
 
         if (moduleEndPos === -1) {
-            ensurePosixRelativeDependencyPathExists(dependencyRelativePath);
-            typedResultSet.add(dependencyRelativePath);
+            addExistingDependency(typedResultSet, dependencyRelativePath, svgOriginal);
         } else {
             const modulePath = dependencyRelativePath.slice(0, moduleEndPos);
-
-            ensurePosixRelativeDependencyPathExists(modulePath);
-
-            modulesSet.add(modulePath);
+            addExistingDependency(modulesSet, modulePath, svgOriginal);
         }
     };
 
