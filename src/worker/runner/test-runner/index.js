@@ -287,12 +287,13 @@ module.exports = class TestRunner {
                 attempt: this._attempt,
             });
 
-            const snapshotsTimeout = new Promise((_, reject) =>
-                setTimeout(() => {
+            let snapshotsTimeoutId;
+            const snapshotsTimeout = new Promise((_, reject) => {
+                snapshotsTimeoutId = setTimeout(() => {
                     this._browser.markAsBroken({ stubBrowserCommands: true });
                     reject(new Error(`Collecting Time Travel snapshots timed out after ${SNAPSHOTS_TIMEOUT_MS}ms`));
-                }, SNAPSHOTS_TIMEOUT_MS),
-            );
+                }, SNAPSHOTS_TIMEOUT_MS);
+            });
 
             // If collecting time travel snapshots takes a lot of time, make it obvious by writing a message
             const collectingSnapshotsMessageTimeout = setTimeout(() => {
@@ -308,6 +309,7 @@ module.exports = class TestRunner {
                     } catch (e) {
                         console.error(e.message);
                     } finally {
+                        clearTimeout(snapshotsTimeoutId);
                         clearTimeout(collectingSnapshotsMessageTimeout);
                         await history.cleanupDomSnapshots({
                             callstack: callstackHistory,
