@@ -416,6 +416,18 @@ describe("ExistingBrowser", () => {
                 assert.calledOnceWith(origUrlFn, "http://base_url/foo/bar?baz=qux");
             });
 
+            it("should reset zoom with inline script injection after navigation", async () => {
+                const origUrlFn = session.url;
+                const call = sandbox.stub().resolves();
+                clientBridgeBuildStub.resolves({ call });
+                await initBrowser_();
+
+                await session.url("/some/url");
+
+                assert.calledWith(call, "resetZoom", [], { injectScript: true });
+                assert.callOrder(origUrlFn, call);
+            });
+
             it("should add last url to meta-info and replace path if it starts from /", async () => {
                 const browser = mkBrowser_({ baseUrl: "http://some.domain.org/root" });
                 await initBrowser_(browser);

@@ -65,17 +65,29 @@ export class ClientBridge<T extends Record<string, (...args: any[]) => any>> {
         this._namespace = namespace;
     }
 
-    async call<K extends keyof T>(name: K, args: ClientBridgeArgument<Parameters<T[K]>>): Promise<ReturnType<T[K]>> {
-        return this._callCommand<ReturnType<T[K]>>(this._clientMethodCommand(name), args, true);
+    async call<K extends keyof T>(
+        name: K,
+        args: ClientBridgeArgument<Parameters<T[K]>>,
+        opts: { injectScript?: boolean } = {},
+    ): Promise<ReturnType<T[K]>> {
+        const command = this._clientMethodCommand(name);
+        const script = opts.injectScript ? this._injectBeforeCommand(command) : command;
+
+        return this._callCommand<ReturnType<T[K]>>(command, args, !opts.injectScript, script);
     }
 
-    private async _callCommand<T>(command: string, args: unknown[], shouldInjectScriptBeforeCall: boolean): Promise<T> {
+    private async _callCommand<T>(
+        command: string,
+        args: unknown[],
+        shouldInjectScriptBeforeCall: boolean,
+        script = command,
+    ): Promise<T> {
         try {
             if (debug.enabled) {
                 debug(` > calling command ${command}`);
             }
 
-            const result = await this._browser.execute<{ isClientScriptNotInjected?: boolean }>(command, ...args);
+            const result = await this._browser.execute<{ isClientScriptNotInjected?: boolean }>(script, ...args);
 
             if (debug.enabled) {
                 debug(` < result for command ${command.slice(0, 256)}: ${inspect(result, { depth: null })}`);
@@ -107,6 +119,17 @@ export class ClientBridge<T extends Record<string, (...args: any[]) => any>> {
 
     private _guardClientCall(call: string): string {
         return `return (typeof __geminiCore !== "undefined" && typeof __geminiCore['${this._namespace}'] !== "undefined") ? ${call} : {isClientScriptNotInjected: true}`;
+    }
+
+    private _injectBeforeCommand(command: string): string {
+        const namespace = JSON.stringify(this._namespace);
+
+        return `if (typeof __geminiCore === "undefined" || typeof __geminiCore[${namespace}] === "undefined") {
+            (function () {
+${this._script}
+}).call(null, ${namespace});
+        }
+        ${command}`;
     }
 
     private async _inject(): Promise<void> {
