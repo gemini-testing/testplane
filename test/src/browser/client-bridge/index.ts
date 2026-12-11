@@ -1,4 +1,5 @@
 import fs from "fs";
+import vm from "node:vm";
 import path from "path";
 import sinon from "sinon";
 import type { SinonStub } from "sinon";
@@ -70,6 +71,116 @@ describe("ClientBridge", () => {
             browser.execute.rejects(new Error("bla"));
 
             return assert.isRejected(bridge.call("example", [])).then(() => assert.calledOnce(browser.execute));
+        });
+
+        describe("with inline injection", () => {
+            let context: Record<string, unknown>;
+
+            beforeEach(() => {
+                context = vm.createContext({ injections: 0, calls: 0 });
+                script = `
+                    injections++;
+                    globalThis.__geminiCore = globalThis.__geminiCore || {};
+                    globalThis.__geminiCore[arguments[0]] = {
+                        example: function (value) {
+                            calls++;
+                            return { value: value, receiver: this === globalThis.__geminiCore[arguments[1]] };
+                        }
+                    };
+                `;
+                bridge = new ClientBridge(browser, script, NAMESPACE);
+                browser.execute.callsFake((command: string, ...args: unknown[]) => {
+                    context.args = args;
+                    return vm.runInContext(
+                        `(function () {
+${command}
+}).apply(null, args)`,
+                        context,
+                    );
+                });
+            });
+
+            it("should inject and call with the original arguments and receiver in one execute", async () => {
+                const result = await bridge.call("example", ["value", NAMESPACE], { injectScript: true });
+
+                assert.deepEqual(result, { value: "value", receiver: true });
+                assert.calledOnce(browser.execute);
+            });
+
+            it("should reuse an injected namespace on repeated calls", async () => {
+                await bridge.call("example", [1, NAMESPACE], { injectScript: true });
+                const result = await bridge.call("example", [2, NAMESPACE], { injectScript: true });
+
+                assert.equal(result.value, 2);
+                assert.equal(context.injections, 1);
+                assert.equal(context.calls, 2);
+                assert.calledTwice(browser.execute);
+            });
+
+            it("should inject again after navigating to a new document", async () => {
+                await bridge.call("example", [1, NAMESPACE], { injectScript: true });
+                context = vm.createContext({ injections: 0, calls: 0 });
+                const result = await bridge.call("example", [2, NAMESPACE], { injectScript: true });
+
+                assert.equal(result.value, 2);
+                assert.calledTwice(browser.execute);
+            });
+
+            it("should preserve other namespaces when injecting", async () => {
+                const other = { example: "other" };
+                context.__geminiCore = { other };
+
+                await bridge.call("example", [1, NAMESPACE], { injectScript: true });
+
+                assert.strictEqual((context.__geminiCore as Record<string, unknown>).other, other);
+            });
+
+            it("should fail once if the bundle does not install its namespace", async () => {
+                bridge = new ClientBridge(browser, "", NAMESPACE);
+
+                await assert.isRejected(
+                    bridge.call("example", [], { injectScript: true }),
+                    ClientBridgeError,
+                    "Unable to inject client script",
+                );
+                assert.calledOnce(browser.execute);
+            });
+
+            for (const [phase, failingScript] of [
+                ["injection", 'throw new Error("injection failed")'],
+                [
+                    "method",
+                    `globalThis.__geminiCore = {
+                    "${NAMESPACE}": { example: function () { calls++; throw new Error("method failed"); } }
+                }`,
+                ],
+            ]) {
+                it(`should preserve a ${phase} error without retrying the method`, async () => {
+                    bridge = new ClientBridge(browser, failingScript, NAMESPACE);
+
+                    await assert.isRejected(
+                        bridge.call("example", [], { injectScript: true }),
+                        ClientBridgeError,
+                        `${phase} failed`,
+                    );
+                    assert.calledOnce(browser.execute);
+                    assert.equal(context.calls, phase === "method" ? 1 : 0);
+                });
+            }
+
+            it("should preserve the transport error as the cause without retrying execute", async () => {
+                const error = new Error("session lost");
+                browser.execute.rejects(error);
+
+                try {
+                    await bridge.call("example", [], { injectScript: true });
+                    assert.fail("Expected ClientBridgeError");
+                } catch (e) {
+                    assert.instanceOf(e, ClientBridgeError);
+                    assert.strictEqual((e as Error).cause, error);
+                }
+                assert.calledOnce(browser.execute);
+            });
         });
 
         describe("if scripts were not injected", () => {

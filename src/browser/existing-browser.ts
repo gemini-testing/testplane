@@ -381,7 +381,7 @@ export class ExistingBrowser extends Browser implements AsyncDisposable {
                 }
 
                 if (this._browserSideUtils) {
-                    await this._browserSideUtils.call("resetZoom", []);
+                    await this._browserSideUtils.call("resetZoom", [], { injectScript: true });
                 }
 
                 return result;
