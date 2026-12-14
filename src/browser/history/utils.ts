@@ -3,6 +3,7 @@ import { isPromise } from "util/types";
 import _ from "lodash";
 import { TestStep, TestStepKey } from "../../types";
 import { TimeTravelMode } from "../../config";
+import { hideSecrets } from "../../utils/secret-replacer";
 
 const MAX_STRING_LENGTH = 500;
 
@@ -20,22 +21,15 @@ export const normalizeCommandArgs = (commandName: string, args: unknown[] = []):
 
     return args.map(arg => {
         try {
-            if (typeof arg === "string") {
-                return _.truncate(arg, { length: MAX_STRING_LENGTH });
-            }
-
             if (isPromise(arg)) {
                 return "promise";
             }
 
-            if (_.isPlainObject(arg)) {
-                return _.truncate(
-                    inspect(arg, { depth: 0, compact: true, breakLength: Infinity, maxArrayLength: 10 }),
-                    { length: MAX_STRING_LENGTH },
-                );
-            }
+            const value = _.isPlainObject(arg)
+                ? inspect(arg, { depth: 0, compact: true, breakLength: Infinity, maxArrayLength: 10 })
+                : String(arg);
 
-            return _.truncate(String(arg), { length: MAX_STRING_LENGTH });
+            return _.truncate(hideSecrets(value), { length: MAX_STRING_LENGTH });
         } catch (err) {
             return "unknown";
         }
