@@ -7,6 +7,7 @@ const jsdom = require("jsdom-global");
 const { Calibrator } = require("src/browser/calibrator");
 const { Camera } = require("src/browser/camera");
 const history = require("src/browser/history");
+const { cleanupRrweb } = require("src/browser/history/rrweb");
 const RuntimeConfig = require("src/config/runtime-config");
 const { withTestContext } = require("src/utils/test-context");
 const {
@@ -577,6 +578,79 @@ describe("ExistingBrowser", () => {
                             "but got chrome@70.0",
                     );
                 });
+            });
+
+            it("should skip unused recorder cleanup only after successful CDP isolation", async () => {
+                await initBrowser_(mkBrowser_({ isolation: true }), {
+                    sessionCaps: { browserName: "chrome", browserVersion: "144.0" },
+                });
+                session.execute.resetHistory();
+
+                await cleanupRrweb(session, {});
+
+                assert.notCalled(session.execute);
+            });
+
+            ["disabled isolation", "unsupported browser", "missing CDP", "BiDi"].forEach(scenario => {
+                it(`should keep recorder cleanup with ${scenario}`, async () => {
+                    if (scenario === "missing CDP") CDPCreateStub.resolves(null);
+                    if (scenario === "BiDi") session.isBidi = true;
+                    await initBrowser_(mkBrowser_({ isolation: scenario !== "disabled isolation" }), {
+                        sessionCaps: {
+                            browserName: scenario === "unsupported browser" ? "firefox" : "chrome",
+                            browserVersion: "144.0",
+                        },
+                    });
+                    session.execute.resetHistory();
+
+                    await cleanupRrweb(session, {});
+
+                    assert.calledOnce(session.execute);
+                });
+            });
+
+            it("should skip unused recorder cleanup if a target was removed with its context", async () => {
+                CDPStub.target.getBrowserContexts.resolves({ browserContextIds: ["old-context"] });
+                CDPStub.target.getTargets.resolves({
+                    targetInfos: [{ targetId: "old-target", browserContextId: "old-context" }],
+                });
+                CDPStub.target.closeTarget.rejects(new Error("target already closed"));
+                await initBrowser_(mkBrowser_({ isolation: true }), {
+                    sessionCaps: { browserName: "chrome", browserVersion: "144.0" },
+                });
+                session.execute.resetHistory();
+
+                await cleanupRrweb(session, {});
+
+                assert.notCalled(session.execute);
+            });
+
+            it("should keep recorder cleanup if an old target could not be closed", async () => {
+                CDPStub.target.getTargets.resolves({ targetInfos: [{ targetId: "old-target" }] });
+                CDPStub.target.closeTarget.rejects(new Error("close failed"));
+                await initBrowser_(mkBrowser_({ isolation: true }), {
+                    sessionCaps: { browserName: "chrome", browserVersion: "144.0" },
+                });
+                session.execute.resetHistory();
+
+                await cleanupRrweb(session, {});
+
+                assert.calledOnce(session.execute);
+            });
+
+            it("should keep recorder cleanup if isolation fails", async () => {
+                CDPStub.page.bringToFront.rejects(new Error("isolation failed"));
+                await assert.isRejected(
+                    initBrowser_(mkBrowser_({ isolation: true }), {
+                        sessionCaps: { browserName: "chrome", browserVersion: "144.0" },
+                    }),
+                    "isolation failed",
+                );
+                session.execute.resetHistory();
+
+                await cleanupRrweb(session, {});
+
+                assert.calledOnce(session.execute);
             });
 
             it("should create browser context", async () => {

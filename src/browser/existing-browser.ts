@@ -7,6 +7,7 @@ import { customCommandFileNames } from "./commands";
 import { Camera, CaptureViewportImageOpts } from "./camera";
 import { ClientBridge } from "./client-bridge";
 import * as history from "./history";
+import { markRrwebContextAsFresh } from "./history/rrweb";
 import * as logger from "../utils/logger";
 import { WEBDRIVER_PROTOCOL } from "../constants/config";
 import { AsyncCleanupStack } from "../utils/async-cleanup-stack";
@@ -448,12 +449,19 @@ export class ExistingBrowser extends Browser implements AsyncDisposable {
                 : null;
 
         const browserContextIdsToClose = browserContextIds.filter(id => id !== browserContextId);
+        let allTargetsClosed = true;
 
         await Promise.all([
             switchWindowPromise,
             cdpTarget.activateTarget(incognitoWindowId),
             ...browserContextIdsToClose.map(contextId => cdpTarget.disposeBrowserContext(contextId)),
-            ...currentTargets.map(target => cdpTarget.closeTarget(target.targetId).catch(() => {})),
+            ...currentTargets.map(target =>
+                cdpTarget.closeTarget(target.targetId).catch(() => {
+                    if (!browserContextIdsToClose.includes(target.browserContextId!)) {
+                        allTargetsClosed = false;
+                    }
+                }),
+            ),
         ]);
 
         const { sessionId } = await cdpTarget.attachToTarget(incognitoWindowId);
@@ -463,6 +471,10 @@ export class ExistingBrowser extends Browser implements AsyncDisposable {
             await this._cdp.page.bringToFront(sessionId);
         } finally {
             await cdpTarget.detachFromTarget(sessionId).catch(() => {});
+        }
+
+        if (allTargetsClosed) {
+            markRrwebContextAsFresh(session);
         }
     }
 
