@@ -9,6 +9,7 @@ const { captureFailScreenshot } = require("./capture-fail-screenshot");
 const { AssertViewError } = require("../../../browser/commands/assert-view/errors/assert-view-error");
 const history = require("../../../browser/history");
 const { shouldRecordSnapshots } = require("../../../browser/history/utils");
+const { TimeTravelMode } = require("../../../config");
 const { SAVE_HISTORY_MODE } = require("../../../constants/config");
 const { REPL_INSTRUMENTED_FN_FLAG } = require("../../../constants/repl");
 const RuntimeConfig = require("../../../config/runtime-config");
@@ -311,10 +312,12 @@ module.exports = class TestRunner {
                     } finally {
                         clearTimeout(snapshotsTimeoutId);
                         clearTimeout(collectingSnapshotsMessageTimeout);
-                        await history.cleanupDomSnapshots({
-                            callstack: callstackHistory,
-                            session: this._browser.publicAPI,
-                        });
+                        if (mode !== TimeTravelMode.Off) {
+                            await history.cleanupDomSnapshots({
+                                callstack: callstackHistory,
+                                session: this._browser.publicAPI,
+                            });
+                        }
                     }
                 },
             );
