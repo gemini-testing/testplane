@@ -13,6 +13,8 @@ const debug = makeDebug("testplane:time-travel:rrweb");
 // PR: https://github.com/rrweb-io/rrweb/pull/1735
 // Issue: https://github.com/rrweb-io/rrweb/issues/1734
 const rrwebCode = fs.readFileSync(path.join(__dirname, "../client-scripts/rrweb-record.min.js"), "utf-8");
+// An absent entry means the browser context may contain recorder state from another attachment.
+const rrwebCleanupRequired = new WeakMap<WebdriverIO.Browser, boolean>();
 const sessionsWithRrwebSent = new WeakSet<WebdriverIO.Browser>();
 const sessionsWithUnsupportedRrweb = new WeakSet<WebdriverIO.Browser>();
 const INTERNET_EXPLORER_BROWSER_NAME = "internet explorer";
@@ -27,6 +29,13 @@ interface CollectRrwebEventsResult {
     evalError?: string;
 }
 
+export function markRrwebContextAsFresh(session: WebdriverIO.Browser): void {
+    // Recording can start while isolation is still in progress. Never forget an earlier attempt.
+    if (!rrwebCleanupRequired.has(session)) {
+        rrwebCleanupRequired.set(session, false);
+    }
+}
+
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 export async function installRrwebAndCollectEvents(
     session: WebdriverIO.Browser,
@@ -35,6 +44,8 @@ export async function installRrwebAndCollectEvents(
     if (isInternetExplorer(session)) {
         return [];
     }
+
+    rrwebCleanupRequired.set(session, true);
 
     return runWithoutHistory<Promise<eventWithTime[]>>({ callstack }, async () => {
         if (sessionsWithUnsupportedRrweb.has(session)) {
@@ -82,7 +93,7 @@ export async function installRrwebAndCollectEvents(
 }
 
 export async function cleanupRrweb(session: WebdriverIO.Browser, callstack: Callstack): Promise<void> {
-    if (isInternetExplorer(session)) {
+    if (isInternetExplorer(session) || rrwebCleanupRequired.get(session) === false) {
         return;
     }
 
