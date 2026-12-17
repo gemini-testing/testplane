@@ -114,6 +114,17 @@ describe("dev-server", () => {
         assert.calledOnce(testplaneStub.halt);
     });
 
+    it("should reject if dev server exits before it is ready", async () => {
+        waitDevServerReadyStub.returns(new Promise(() => {}));
+
+        const promise = initDevServer_({ command: "foo", logs: false });
+
+        childProcessStub.emit("exit", 1, null);
+
+        await assert.isRejected(promise, /Dev server failed with code '1' \(signal: null\)/);
+        assert.notCalled(testplaneStub.halt);
+    });
+
     it("should kill dev server on process exit", async () => {
         await initDevServer_({
             command: "foo",
