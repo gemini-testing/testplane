@@ -27,8 +27,6 @@ exports.handleImageDiff = (currImg, refImg, stateName, opts) => {
         buildDiffOpts,
         system: { diffColor },
     } = config;
-    buildDiffOpts.ignoreCaret = buildDiffOpts.ignoreCaret && canHaveCaret;
-
     const diffOpts = {
         current: currImg.path,
         reference: refImg.path,
@@ -36,6 +34,7 @@ exports.handleImageDiff = (currImg, refImg, stateName, opts) => {
         tolerance,
         antialiasingTolerance,
         ...buildDiffOpts,
+        ignoreCaret: buildDiffOpts.ignoreCaret && canHaveCaret,
     };
 
     return Promise.reject(
@@ -45,6 +44,7 @@ exports.handleImageDiff = (currImg, refImg, stateName, opts) => {
             refImg,
             diffOpts,
             diffAreas,
+            meta: opts.meta,
             diffBuffer,
             differentPixels,
             diffRatio,

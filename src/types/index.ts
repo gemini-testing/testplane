@@ -91,7 +91,25 @@ export interface AssertViewResultSuccess {
     stateName: string;
 }
 
+export interface ComparisonMeta {
+    mlModel?: string;
+    /** Add this many pixels to a diff rectangle's Y coordinates on the reference image. */
+    referenceOffsetY?: number;
+}
+
+export interface AssertViewResultSuccessWithDiffData extends AssertViewResultSuccess {
+    meta?: ComparisonMeta;
+    currImg: ImageInfo;
+    diffImg: ImageInfo;
+    diffClusters?: CoordBounds[];
+    differentPixels: number;
+    diffRatio: number;
+}
+
 export interface AssertViewResultDiff {
+    /** Inclusive pixel bounds on the original actual screenshot, like looks-same clusters. */
+    diffRects?: CoordBounds[];
+    meta?: ComparisonMeta;
     currImg: ImageInfo;
     diffBuffer?: ArrayBuffer;
     diffClusters: CoordBounds[];
@@ -114,7 +132,8 @@ export interface AssertViewResultNoRefImage {
     stateName: string;
 }
 
-export type AssertViewResult = AssertViewResultSuccess | AssertViewResultDiff | AssertViewResultNoRefImage;
+export type AssertViewResult =
+    AssertViewResultSuccess | AssertViewResultSuccessWithDiffData | AssertViewResultDiff | AssertViewResultNoRefImage;
 
 export enum TestStepKey {
     Name = "n",
