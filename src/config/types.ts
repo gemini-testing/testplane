@@ -151,6 +151,8 @@ export interface AssertViewOpts {
      * @defaultValue `4`
      */
     ignoreDiffPixelCount?: `${number}%` | number;
+    /** Enable the latest default ML comparator, or pin a named version (e.g. "default@1"). Off by default. */
+    useMlDiffModel?: boolean | `${string}@${number | "latest"}`;
     /**
      * Ability to wait for page to be fully ready before making screenshot.
      * This ensures (in following order):

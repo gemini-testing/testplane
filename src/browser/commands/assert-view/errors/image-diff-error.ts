@@ -1,7 +1,7 @@
 import { BaseStateError } from "./base-state-error";
 
-import type { ImageInfo, RefImageInfo } from "../../../../types";
-import type { LooksSameOptions, LooksSameResult } from "looks-same";
+import type { ComparisonMeta, ImageInfo, RefImageInfo } from "../../../../types";
+import type { CoordBounds, LooksSameOptions, LooksSameResult } from "looks-same";
 
 interface DiffOptions extends LooksSameOptions {
     /** Path to the current screenshot */
@@ -10,30 +10,22 @@ interface DiffOptions extends LooksSameOptions {
     diffColor: string;
 }
 
-type DiffAreas = Pick<LooksSameResult, "diffClusters" | "diffBounds">;
+type DiffAreas = Pick<LooksSameResult, "diffClusters" | "diffBounds"> & { diffRects?: CoordBounds[] };
 
-type ImageDiffErrorConstructor<T> = new (params: {
+interface ImageDiffErrorOptions {
     stateName: string;
     currImg: ImageInfo;
     refImg: RefImageInfo;
     diffOpts: DiffOptions;
-    diffAreas: DiffAreas;
-    diffBuffer: Buffer;
-    differentPixels: number;
-    diffRatio: number;
-}) => T;
-
-interface ImageDiffErrorData {
-    stateName: string;
-    currImg: ImageInfo;
-    refImg: RefImageInfo;
-    diffOpts: DiffOptions;
-    diffBounds: LooksSameResult["diffBounds"];
-    diffClusters: LooksSameResult["diffClusters"];
+    diffAreas?: DiffAreas;
+    meta?: ComparisonMeta;
     diffBuffer: Buffer;
     differentPixels: number;
     diffRatio: number;
 }
+
+type ImageDiffErrorConstructor<T> = new (params: ImageDiffErrorOptions) => T;
+type ImageDiffErrorData = Omit<ImageDiffErrorOptions, "diffAreas"> & DiffAreas;
 
 /**
  * @category Errors
@@ -43,38 +35,20 @@ export class ImageDiffError extends BaseStateError {
     diffOpts: DiffOptions;
     diffBounds?: DiffAreas["diffBounds"];
     diffClusters?: DiffAreas["diffClusters"];
+    declare diffRects?: CoordBounds[];
+    declare meta?: ComparisonMeta;
     diffBuffer: Buffer;
     differentPixels: number;
     diffRatio: number;
 
-    static create<T extends ImageDiffError>(
-        this: ImageDiffErrorConstructor<T>,
-        {
-            stateName,
-            currImg,
-            refImg,
-            diffOpts,
-            diffAreas = {} as DiffAreas,
-            diffBuffer,
-            differentPixels,
-            diffRatio,
-        }: {
-            stateName: string;
-            currImg: ImageInfo;
-            refImg: RefImageInfo;
-            diffOpts: DiffOptions;
-            diffAreas?: DiffAreas;
-            diffBuffer: Buffer;
-            differentPixels: number;
-            diffRatio: number;
-        },
-    ): T {
-        return new this({ stateName, currImg, refImg, diffOpts, diffAreas, diffBuffer, differentPixels, diffRatio });
+    static create<T extends ImageDiffError>(this: ImageDiffErrorConstructor<T>, options: ImageDiffErrorOptions): T {
+        return new this(options);
     }
 
     static fromObject<T>(this: ImageDiffErrorConstructor<T>, data: ImageDiffErrorData): T {
-        const { diffBounds, diffClusters, ...rest } = data;
-        return new this({ ...rest, diffAreas: { diffBounds, diffClusters } });
+        const { diffBounds, diffClusters, diffRects, ...rest } = data;
+
+        return new this({ ...rest, diffAreas: { diffBounds, diffClusters, diffRects } });
     }
 
     constructor({
@@ -82,26 +56,27 @@ export class ImageDiffError extends BaseStateError {
         currImg,
         refImg,
         diffOpts,
-        diffAreas: { diffBounds, diffClusters } = {} as DiffAreas,
+        diffAreas,
+        meta,
         diffBuffer,
         differentPixels,
         diffRatio,
-    }: {
-        stateName: string;
-        currImg: ImageInfo;
-        refImg: RefImageInfo;
-        diffOpts: DiffOptions;
-        diffAreas?: DiffAreas;
-        diffBuffer: Buffer;
-        differentPixels: number;
-        diffRatio: number;
-    }) {
+    }: ImageDiffErrorOptions) {
         super(stateName, currImg, refImg);
 
         this.message = `images are different for "${stateName}" state`;
         this.diffOpts = diffOpts;
-        this.diffBounds = diffBounds;
-        this.diffClusters = diffClusters;
+        this.diffBounds = diffAreas?.diffBounds;
+        this.diffClusters = diffAreas?.diffClusters;
+
+        if (diffAreas?.diffRects) {
+            this.diffRects = diffAreas.diffRects;
+        }
+
+        if (meta) {
+            this.meta = meta;
+        }
+
         this.diffBuffer = diffBuffer;
         this.differentPixels = differentPixels;
         this.diffRatio = diffRatio;
