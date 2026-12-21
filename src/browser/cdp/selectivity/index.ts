@@ -253,7 +253,6 @@ export const startSelectivity = async (browser: ExistingBrowser): Promise<StopSe
         await Promise.all([
             cdp.dom.enable(cdpSessionId),
             cdp.target.setAutoAttach(cdpSessionId, { autoAttach: true, waitForDebuggerOnStart: false }),
-            cdp.debugger.enable(cdpSessionId),
             cdp.page.enable(cdpSessionId),
             cdp.profiler.enable(cdpSessionId),
         ]);
