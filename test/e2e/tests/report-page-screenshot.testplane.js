@@ -15,7 +15,7 @@ describe("report page screenshot on fail", () => {
         await browserNode.waitForExist({ timeout: 15000 });
         await browserNode.click();
 
-        await browser.$("img[alt='Screenshot']").waitForExist({ timeout: 15000 });
+        await browser.$("img[alt='Screenshot']").waitForDisplayed({ timeout: 15000 });
         await browser.assertView("basic-report-page-screenshot", "img[alt='Screenshot']", { tolerance: 10 });
     });
 });

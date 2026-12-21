@@ -4,16 +4,21 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "check": "tsc --noEmit",
+    "test:e2e": "testplane"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "appium": "^2.18.0",
-    "appium-uiautomator2-driver": "^4.2.3",
-    "html-reporter": "10.17.1",
-    "testplane": "latest",
-    "ts-node": "10.9.2"
+    "appium": "^3.6.0",
+    "html-reporter": "^11.14.1",
+    "testplane": "^9.6.0",
+    "ts-node": "10.9.2",
+    "typescript": "5.8.3"
+  },
+  "engines": {
+    "node": ">=22.12",
+    "npm": ">=10"
   }
 }
