@@ -46,6 +46,7 @@ module.exports = {
         captureElementFromTop: true,
         allowViewportOverflow: false,
         ignoreDiffPixelCount: 4,
+        useMlDiffModel: true,
         waitForStaticToLoadTimeout: 5000,
         disableHover: DisableHoverMode.WhenScrollingNeeded,
         cropMargins: {},
