@@ -73,6 +73,9 @@ export class JSSelectivity {
     private _scriptIdToHash: Record<CDPRuntimeScriptId, string> = {};
     /** Bumped when a "scriptId" is reused for a different script, so a pending snapshot can tell them apart */
     private _scriptIdGeneration: Record<CDPRuntimeScriptId, number> = {};
+    // Keep ownership across page-cache resets: a known script can disappear during navigation or return from BFCache.
+    // Retaining a reused id is conservative: it preserves errors instead of silently dropping a dependency.
+    private readonly _parsedScriptIds = new Set<CDPRuntimeScriptId>();
     /** Source files collected across all pages of the current test */
     private readonly _dependingSourceFiles = new Set<string>();
 
@@ -88,14 +91,23 @@ export class JSSelectivity {
         this._mapSourceMapUrl = mapSourceMapUrl;
     }
 
-    private _loadScriptSource(scriptId: CDPRuntimeScriptId, sourceUrl: string): Promise<string | Error> {
+    private _loadScriptSource(scriptId: CDPRuntimeScriptId, sourceUrl: string): Promise<string | Error | null> {
         return this._cdp.debugger
             .getScriptSource(this._sessionId, scriptId)
             .then(res => res.scriptSource)
             .catch((err: Error) => {
-                return isMissingScriptError(err, scriptId)
-                    ? fetchTextWithBrowserFallback(sourceUrl, this._cdp.runtime, this._sessionId).catch(() => err)
-                    : err;
+                if (!isMissingScriptError(err, scriptId)) {
+                    return err;
+                }
+
+                // With site isolation disabled, Profiler can report scripts from another target in the same isolate.
+                // Only ignore a missing script if this Debugger session has never seen it. Known scripts still need
+                // the URL fallback after navigation; other CDP errors must not turn into incomplete dependencies.
+                if (!this._parsedScriptIds.has(scriptId)) {
+                    return null;
+                }
+
+                return fetchTextWithBrowserFallback(sourceUrl, this._cdp.runtime, this._sessionId).catch(() => err);
             });
     }
 
@@ -106,6 +118,8 @@ export class JSSelectivity {
         if (!this._sessionId || cdpSessionId !== this._sessionId) {
             return;
         }
+
+        this._parsedScriptIds.add(scriptId);
 
         // A "scriptId" can be reused for a DIFFERENT script within a single page window (a cross-process forward
         // navigation may restart ids before the next boundary clears the maps). Detect reuse by content hash and drop
@@ -158,8 +172,8 @@ export class JSSelectivity {
         this._scriptsSource[scriptId] ||= hasCachedSelectivityFile(CacheType.Asset, url).then(isCached => {
             return isCached
                 ? true
-                : this._loadScriptSource(scriptId, url).then<string | true | Error>(data =>
-                      data instanceof Error
+                : this._loadScriptSource(scriptId, url).then<string | true | Error | null>(data =>
+                      data === null || data instanceof Error
                           ? data
                           : setCachedSelectivityFile(CacheType.Asset, url, data)
                                 .then(() => true as const)
@@ -217,7 +231,7 @@ export class JSSelectivity {
             }
 
             // Not dropping sources to fs the end of test (when "stop" is called) because we use it immediately
-            const scriptSourcePromise = (async (): Promise<string | Error> => {
+            const scriptSourcePromise = (async (): Promise<string | Error | null> => {
                 const currentValue = await this._scriptsSource[scriptId];
                 const cacheResolvedValue = isCachedOnFs(currentValue)
                     ? await getCachedSelectivityFile(CacheType.Asset, fixedUrl)
@@ -229,7 +243,7 @@ export class JSSelectivity {
 
                 const scriptSource = await this._loadScriptSource(scriptId, fixedUrl);
 
-                if (!(scriptSource instanceof Error)) {
+                if (scriptSource !== null && !(scriptSource instanceof Error)) {
                     setCachedSelectivityFile(CacheType.Asset, fixedUrl, scriptSource).catch(() => {});
                 }
 
@@ -241,6 +255,16 @@ export class JSSelectivity {
 
             if (!this._scriptsSourceMap[scriptId] || shouldRecalculateSource) {
                 const scriptSourceMapPromise: SelectivityAssetState = scriptSourcePromise.then(async sourceCode => {
+                    if (sourceCode === null) {
+                        // Do not let settled foreign-script promises hide a later parsed script reusing this id.
+                        if (this._scriptsSource[scriptId] === scriptSourcePromise) {
+                            this._scriptsSource[scriptId] = null;
+                        }
+                        if (this._scriptsSourceMap[scriptId] === scriptSourceMapPromise) {
+                            this._scriptsSourceMap[scriptId] = null;
+                        }
+                        return null;
+                    }
                     if (sourceCode instanceof Error) {
                         return sourceCode;
                     }
@@ -442,6 +466,8 @@ export class JSSelectivity {
 
         this._cdp.debugger.on("scriptParsed", debuggerOnScriptParsedFn);
 
+        // Enabling Debugger replays already parsed scripts before the command resolves.
+        await this._cdp.debugger.enable(sessionId);
         await this._cdp.profiler.startPreciseCoverage(sessionId, PRECISE_COVERAGE_PARAMS);
     }
 

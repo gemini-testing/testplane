@@ -105,6 +105,30 @@ describe("CDP/Selectivity/JSSelectivity", () => {
                 allowTriggeredUpdates: false,
             });
             assert.calledOnce(cdpMock.debugger.on); // scriptParsed event only
+            assert.calledOnceWithExactly(cdpMock.debugger.enable, sessionId);
+            assert.callOrder(cdpMock.debugger.on, cdpMock.debugger.enable, cdpMock.profiler.startPreciseCoverage);
+        });
+
+        it("should collect scripts replayed while enabling Debugger", async () => {
+            const jsSelectivity = new JSSelectivity(cdpMock as unknown as CDP, sessionId, sourceRoot, null);
+            cdpMock.debugger.enable.callsFake(async () => {
+                cdpMock.debugger.on
+                    .getCall(0)
+                    .args[1](
+                        { scriptId: "existing", url: "http://example.com/app.js", sourceMapURL: "app.js.map" },
+                        sessionId,
+                    );
+            });
+            cdpMock.profiler.takePreciseCoverage.resolves({
+                timestamp: 1,
+                result: [{ scriptId: "existing", url: "http://example.com/app.js", functions: [] }],
+            });
+
+            await jsSelectivity.start();
+            const dependencies = await jsSelectivity.stop();
+
+            assert.deepEqual(Array.from(dependencies || []).sort(), ["src/app.js", "src/utils.js"]);
+            assert.calledOnceWithExactly(cdpMock.debugger.getScriptSource, sessionId, "existing");
         });
 
         it("should handle scriptParsed events when there is no cache", async () => {
@@ -334,6 +358,85 @@ describe("CDP/Selectivity/JSSelectivity", () => {
         });
     });
 
+    describe("foreign tab coverage", () => {
+        for (const method of ["takeCoverageSnapshot", "flushPage", "stop"] as const) {
+            it(`should ignore a missing foreign script during ${method} without fetching its URL`, async () => {
+                const jsSelectivity = new JSSelectivity(cdpMock as unknown as CDP, sessionId, sourceRoot, null);
+                const foreignId = "foreign";
+                const foreignUrl = "cookie-law-info-js-extra";
+                const missingScriptError = Object.assign(new Error(`No script for id: ${foreignId}`), {
+                    code: -32000,
+                });
+                cdpMock.debugger.getScriptSource.withArgs(sessionId, foreignId).rejects(missingScriptError);
+                cdpMock.profiler.takePreciseCoverage.resolves({
+                    timestamp: 1,
+                    result: [
+                        { scriptId: "main", url: "http://example.com/main.js", functions: [] },
+                        { scriptId: "frame", url: "http://example.com/frame.js", functions: [] },
+                        { scriptId: foreignId, url: foreignUrl, functions: [] },
+                    ],
+                });
+
+                await jsSelectivity.start();
+                const scriptParsed = cdpMock.debugger.on.getCall(0).args[1];
+                for (const scriptId of ["main", "frame"]) {
+                    scriptParsed(
+                        { scriptId, url: `http://example.com/${scriptId}.js`, sourceMapURL: `${scriptId}.js.map` },
+                        sessionId,
+                    );
+                }
+                // A shared CDP connection also receives events from other sessions.
+                scriptParsed({ scriptId: foreignId, url: foreignUrl, sourceMapURL: "foreign.map" }, "popup-session");
+
+                await jsSelectivity[method]();
+
+                assert.calledTwice(extractSourceFilesDepsStub);
+                assert.neverCalledWith(fetchTextWithBrowserFallbackStub, foreignUrl);
+                assert.neverCalledWith(setCachedSelectivityFileStub, CacheType.Asset, foreignUrl);
+                assert.calledWith(cdpMock.debugger.getScriptSource, sessionId, "main");
+                assert.calledWith(cdpMock.debugger.getScriptSource, sessionId, "frame");
+            });
+        }
+
+        it("should preserve a script with the same sourceURL in the collecting session", async () => {
+            const jsSelectivity = new JSSelectivity(cdpMock as unknown as CDP, sessionId, sourceRoot, null);
+            const url = "cookie-law-info-js-extra";
+            cdpMock.profiler.takePreciseCoverage.resolves({
+                timestamp: 1,
+                result: [{ scriptId: "own", url, functions: [] }],
+            });
+
+            await jsSelectivity.start();
+            cdpMock.debugger.on.getCall(0).args[1]({ scriptId: "own", url, sourceMapURL: "own.map" }, sessionId);
+            const dependencies = await jsSelectivity.stop();
+
+            assert.deepEqual(Array.from(dependencies || []).sort(), ["src/app.js", "src/utils.js"]);
+        });
+
+        it("should collect a local script reusing an ignored foreign id and URL", async () => {
+            const jsSelectivity = new JSSelectivity(cdpMock as unknown as CDP, sessionId, sourceRoot, null);
+            const scriptId = "reused";
+            const url = "cookie-law-info-js-extra";
+            cdpMock.profiler.takePreciseCoverage.resolves({
+                timestamp: 1,
+                result: [{ scriptId, url, functions: [] }],
+            });
+            cdpMock.debugger.getScriptSource.rejects(
+                Object.assign(new Error(`No script for id: ${scriptId}`), { code: -32000 }),
+            );
+            await jsSelectivity.start();
+            await jsSelectivity.takeCoverageSnapshot();
+            assert.notCalled(extractSourceFilesDepsStub);
+
+            cdpMock.debugger.getScriptSource.resolves({ scriptSource: "own source" });
+            cdpMock.debugger.on.getCall(0).args[1]({ scriptId, url, sourceMapURL: "own.map", hash: "own" }, sessionId);
+            const dependencies = await jsSelectivity.stop();
+
+            assert.deepEqual(Array.from(dependencies || []).sort(), ["src/app.js", "src/utils.js"]);
+            assert.calledOnce(extractSourceFilesDepsStub);
+        });
+    });
+
     describe("page boundaries", () => {
         const coverageForScript = (scriptId: string, url: string): any => ({
             timestamp: 1,
@@ -386,11 +489,16 @@ describe("CDP/Selectivity/JSSelectivity", () => {
             );
             const jsSelectivity = new JSSelectivity(cdpMock as unknown as CDP, sessionId, sourceRoot, null);
 
+            await jsSelectivity.start();
+            // Ownership must survive a page-cache reset, even when parsed metadata had no URL.
+            cdpMock.debugger.on.getCall(0).args[1]({ scriptId, url: "" }, sessionId);
+            await jsSelectivity.flushPage();
+            cdpMock.profiler.takePreciseCoverage.resetHistory();
+
             cdpMock.profiler.takePreciseCoverage.resolves(coverageForScript(scriptId, sourceUrl));
             cdpMock.debugger.getScriptSource.rejects(missingScriptError);
             fetchTextWithBrowserFallbackStub.resolves("source without source maps");
 
-            await jsSelectivity.start();
             await jsSelectivity.flushPage();
 
             assert.calledOnceWithExactly(fetchTextWithBrowserFallbackStub, sourceUrl, cdpMock.runtime, sessionId);
@@ -407,6 +515,12 @@ describe("CDP/Selectivity/JSSelectivity", () => {
             );
             const jsSelectivity = new JSSelectivity(cdpMock as unknown as CDP, sessionId, sourceRoot, null);
 
+            await jsSelectivity.start();
+            // Ownership must survive a page-cache reset, even when parsed metadata had no URL.
+            cdpMock.debugger.on.getCall(0).args[1]({ scriptId, url: "" }, sessionId);
+            await jsSelectivity.flushPage();
+            cdpMock.profiler.takePreciseCoverage.resetHistory();
+
             cdpMock.profiler.takePreciseCoverage
                 .onFirstCall()
                 .resolves(coverageForScript(scriptId, sourceUrl))
@@ -415,7 +529,6 @@ describe("CDP/Selectivity/JSSelectivity", () => {
             cdpMock.debugger.getScriptSource.rejects(missingScriptError);
             fetchTextWithBrowserFallbackStub.resolves("source\n//# sourceMappingURL=app.js.map");
 
-            await jsSelectivity.start();
             await jsSelectivity.flushPage();
 
             const dependencies = await jsSelectivity.stop();
@@ -457,11 +570,15 @@ describe("CDP/Selectivity/JSSelectivity", () => {
             const missingScriptError = Object.assign(new Error(`No script for id: ${scriptId}`), { code: -32000 });
             const jsSelectivity = new JSSelectivity(cdpMock as unknown as CDP, sessionId, sourceRoot, null);
 
+            await jsSelectivity.start();
+            // Ownership must survive a page-cache reset, even when parsed metadata had no URL.
+            cdpMock.debugger.on.getCall(0).args[1]({ scriptId, url: "" }, sessionId);
+            await jsSelectivity.flushPage();
+            cdpMock.profiler.takePreciseCoverage.resetHistory();
+
             cdpMock.profiler.takePreciseCoverage.resolves(coverageForScript(scriptId, sourceUrl));
             cdpMock.debugger.getScriptSource.rejects(missingScriptError);
             fetchTextWithBrowserFallbackStub.rejects(new Error("fetch failed"));
-
-            await jsSelectivity.start();
 
             await assert.isRejected(
                 jsSelectivity.flushPage(),
@@ -499,11 +616,15 @@ describe("CDP/Selectivity/JSSelectivity", () => {
             );
             const jsSelectivity = new JSSelectivity(cdpMock as unknown as CDP, sessionId, sourceRoot, null);
 
+            await jsSelectivity.start();
+            // Ownership must survive a page-cache reset, even when parsed metadata had no URL.
+            cdpMock.debugger.on.getCall(0).args[1]({ scriptId, url: "" }, sessionId);
+            await jsSelectivity.flushPage();
+            cdpMock.profiler.takePreciseCoverage.resetHistory();
+
             cdpMock.profiler.takePreciseCoverage.resolves(coverageForScript(scriptId, sourceUrl));
             cdpMock.debugger.getScriptSource.rejects(missingScriptError);
             fetchTextWithBrowserFallbackStub.rejects(new Error("fetch failed"));
-
-            await jsSelectivity.start();
 
             await assert.isRejected(
                 jsSelectivity.stop(),
