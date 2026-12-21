@@ -1139,10 +1139,26 @@ describe("worker/runner/test-runner", () => {
                 assert.calledWith(stopSelectivityStub, sinon.match.object, true);
             });
 
-            it("should propagate stopSelectivity errors", async () => {
+            it("should release the browser before propagating a stopSelectivity error", async () => {
+                const browser = mkBrowser_();
+                BrowserAgent.prototype.getBrowser.resolves(browser);
                 stopSelectivityStub.rejects(new Error("stop selectivity error"));
 
                 await assert.isRejected(run_(), /stop selectivity error/);
+
+                assert.calledOnceWith(BrowserAgent.prototype.freeBrowser, browser);
+                assert.isTrue(browser.state.isLastTestFailed);
+            });
+
+            it("should preserve the test error when stopSelectivity also fails", async () => {
+                const test = mkTest_({ fn: sinon.stub().rejects(new Error("test error")) });
+                const browser = mkBrowser_();
+                BrowserAgent.prototype.getBrowser.resolves(browser);
+                stopSelectivityStub.rejects(new Error("stop selectivity error"));
+
+                await assert.isRejected(run_({ test }), /^test error$/);
+
+                assert.calledOnceWith(BrowserAgent.prototype.freeBrowser, browser);
             });
         });
     });

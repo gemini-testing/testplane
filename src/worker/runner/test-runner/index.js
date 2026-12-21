@@ -84,11 +84,15 @@ module.exports = class TestRunner {
             () => startSelectivity(this._browser),
         );
 
-        const error = await this.runRunnables(ExecutionThread);
+        let error = await this.runRunnables(ExecutionThread);
 
-        await this._profiler.withSpan("test.selectivity-stop", { minLevel: 2, name: this._test.fullTitle() }, () =>
-            stopSelectivity(this._test, Boolean(error)),
-        );
+        try {
+            await this._profiler.withSpan("test.selectivity-stop", { minLevel: 2, name: this._test.fullTitle() }, () =>
+                stopSelectivity(this._test, Boolean(error)),
+            );
+        } catch (selectivityError) {
+            error ||= selectivityError;
+        }
 
         return this._profiler.withSpan("test.finish", { minLevel: 2, name: this._test.fullTitle() }, () =>
             this.finishRun(error),

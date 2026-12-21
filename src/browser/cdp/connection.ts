@@ -148,9 +148,11 @@ export class CDPConnection {
         method: CDPRequest["method"],
         { params, sessionId }: Omit<CDPRequest, "id" | "method"> = {},
     ): Promise<T> {
+        // Taking a JS coverage snapshot resets the counters before Chrome sends the response.
+        const retries = method === "Profiler.takePreciseCoverage" ? 0 : CDP_REQUEST_RETRIES;
         let result!: T | WsError;
 
-        for (let retriesLeft = CDP_REQUEST_RETRIES; retriesLeft >= 0; retriesLeft--) {
+        for (let retriesLeft = retries; retriesLeft >= 0; retriesLeft--) {
             const id = this._wsConnection.getRequestId();
             const requestMessage = JSON.stringify({ id, sessionId, method, params });
 
@@ -188,7 +190,7 @@ export class CDPConnection {
             if (!(result instanceof CDPRequestTimeoutError)) {
                 await exponentiallyWait({
                     baseDelay: CDP_REQUEST_RETRY_BASE_DELAY,
-                    attempt: CDP_REQUEST_RETRIES - retriesLeft,
+                    attempt: retries - retriesLeft,
                 });
             }
         }
