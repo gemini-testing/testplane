@@ -5,6 +5,7 @@
         "src/**/__*",
         "src/**/*.test.ts",
         "src/browser/client-scripts",
+        "src/ml-diff/scripts",
         "src/bundle/cjs",
         "src/browser-installer/ubuntu-packages/collect-dependencies",
         "src/runner/browser-env/vite/browser-modules"

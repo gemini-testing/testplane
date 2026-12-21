@@ -5,7 +5,8 @@ const path = require("path");
 const crypto = require("crypto");
 const _ = require("lodash");
 const { pngValidator: validatePng } = require("png-validator");
-const { Image } = require("../../../image");
+const mlDiff = require("../../../ml-diff");
+const { compareScreenshots } = require("./compare-screenshots");
 const { ElementsScreenShooter } = require("../../screen-shooter/elements-screen-shooter");
 const { ViewportScreenShooter } = require("../../screen-shooter/viewport-screen-shooter");
 const temp = require("../../../temp");
@@ -33,20 +34,6 @@ const getEstimatedPixelRatioFromCapabilities = chromeOptions => {
 
 const isPixelRatioEmulated = chromeOptions => Boolean(chromeOptions?.mobileEmulation);
 
-const getIgnoreDiffPixelCountRatio = value => {
-    const percent = _.isString(value) && value.endsWith("%") ? parseFloat(value.slice(0, -1)) : false;
-
-    if (percent === false || _.isNaN(percent)) {
-        throw new Error(`Invalid ignoreDiffPixelCount value: got ${value}, but expected number or '\${number}%'`);
-    }
-
-    if (percent > 100 || percent < 0) {
-        throw new Error(`Invalid ignoreDiffPixelCount value: percent should be in range between 0 and 100`);
-    }
-
-    return percent / 100;
-};
-
 module.exports.default = browser => {
     let elementsScreenShooterPromise;
     let viewportScreenShooterPromise;
@@ -63,14 +50,21 @@ module.exports.default = browser => {
 
     const { handleNoRefImage, handleImageDiff, handleInvalidRefImage } = getCaptureProcessors();
 
-    const getDefaultOpts = opts =>
-        _.defaults(opts, assertViewOpts, {
+    const getDefaultOpts = opts => {
+        const options = _.defaults(opts, assertViewOpts, {
             compositeImage,
             screenshotDelay,
             tolerance,
             antialiasingTolerance,
             disableAnimation,
         });
+
+        if (options.useMlDiffModel !== undefined) {
+            options.useMlDiffModel = mlDiff.resolveModel(options.useMlDiffModel);
+        }
+
+        return options;
+    };
 
     const waitForStaticToLoad = async opts => {
         if (opts.waitForStaticToLoadTimeout) {
@@ -82,7 +76,7 @@ module.exports.default = browser => {
         }
     };
 
-    const compareScreenshot = async (state, currImgInst, currImgMeta, opts) => {
+    const checkReference = async (state, currImgInst, currImgMeta, opts) => {
         const { testplaneCtx } = session.executionContext;
         const test = session.executionContext.ctx.currentTest;
         testplaneCtx.assertViewResults = testplaneCtx.assertViewResults || AssertViewResults.create();
@@ -138,44 +132,60 @@ module.exports.default = browser => {
             );
         }
 
-        const {
-            equal,
-            diffBounds,
-            diffClusters,
-            diffImage,
-            metaInfo = {},
-            differentPixels,
-            totalPixels,
-        } = await Image.compare(refBuffer, currBuffer, imageCompareOpts);
-        Object.assign(refImg, metaInfo.refImg);
+        const result = await compareScreenshots(refBuffer, currBuffer, currImgInst, {
+            compareOptions: imageCompareOpts,
+            ignoreDiffPixelCount: opts.ignoreDiffPixelCount,
+            updateRefs: isUpdatingRefs,
+            model: opts.useMlDiffModel,
+        });
+        const { original } = result;
 
-        const diffRatio = differentPixels / totalPixels;
-        const isMinorDiff = _.isString(opts.ignoreDiffPixelCount)
-            ? diffRatio <= getIgnoreDiffPixelCountRatio(opts.ignoreDiffPixelCount)
-            : differentPixels <= opts.ignoreDiffPixelCount;
+        Object.assign(refImg, original.metaInfo?.refImg);
 
-        if (!equal && !isMinorDiff) {
-            const diffBuffer = await diffImage.createBuffer("png");
-            const diffAreas = { diffBounds, diffClusters };
-            const { tolerance, antialiasingTolerance } = opts;
-            const imageDiffOpts = {
-                tolerance,
-                antialiasingTolerance,
-                canHaveCaret,
-                diffAreas,
-                config,
-                emitter,
-                diffBuffer,
-                differentPixels,
-                diffRatio,
-            };
-
-            await fs.outputFile(currImg.path, currBuffer);
-
-            return handleImageDiff(currImg, refImg, state, imageDiffOpts).catch(e => handleCaptureProcessorError(e));
+        if (result.status === "match") {
+            return testplaneCtx.assertViewResults.add({ stateName: state, refImg });
         }
 
-        testplaneCtx.assertViewResults.add({ stateName: state, refImg: refImg });
+        // Save the full screenshots even if the decision was made on a cropped overlap.
+        const { diffBounds, diffClusters, differentPixels, totalPixels } = original;
+        const diffRatio = differentPixels / totalPixels;
+        const diffBuffer = await original.diffImage.createBuffer("png");
+
+        await fs.outputFile(currImg.path, currBuffer);
+
+        if (result.status === "accepted-by-ml") {
+            const size = currSize.height > refImg.size.height ? currSize : refImg.size;
+            const diffImg = { path: temp.path({ suffix: ".png" }), size };
+
+            await fs.outputFile(diffImg.path, diffBuffer);
+
+            return testplaneCtx.assertViewResults.add({
+                stateName: state,
+                refImg,
+                currImg,
+                diffImg,
+                meta: result.meta,
+                diffClusters,
+                differentPixels,
+                diffRatio,
+            });
+        }
+
+        const { diffRects, meta } = result;
+        const imageDiffOpts = {
+            tolerance: opts.tolerance,
+            antialiasingTolerance: opts.antialiasingTolerance,
+            canHaveCaret,
+            diffAreas: { diffBounds, diffClusters, ...(diffRects && { diffRects }) },
+            ...(meta && { meta }),
+            config,
+            emitter,
+            diffBuffer,
+            differentPixels,
+            diffRatio,
+        };
+
+        return handleImageDiff(currImg, refImg, state, imageDiffOpts).catch(e => handleCaptureProcessorError(e));
     };
 
     const assertView = async (state, selectors, opts) => {
@@ -215,7 +225,7 @@ module.exports.default = browser => {
         await waitForStaticToLoad(opts);
         const { image, meta } = await screenShooter.capture(selectors, opts);
 
-        return compareScreenshot(state, image, meta, opts);
+        return checkReference(state, image, meta, opts);
     };
 
     const PSEUDO_SELECTOR_REGEXP = /(.*?)(::before|::after)\s*$/i;
@@ -278,7 +288,7 @@ module.exports.default = browser => {
         await waitForStaticToLoad(opts);
         const { image, meta } = await vpScreenShooter.capture(opts);
 
-        return compareScreenshot(state, image, meta, opts);
+        return checkReference(state, image, meta, opts);
     };
 
     const shouldAssertViewport = selectorsOrOpts => {

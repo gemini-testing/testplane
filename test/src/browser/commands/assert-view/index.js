@@ -5,6 +5,8 @@ const _ = require("lodash");
 const fs = require("fs-extra");
 const webdriverio = require("@testplane/webdriverio");
 const { Image } = require("src/image");
+const verticalDrift = require("src/browser/commands/assert-view/vertical-drift");
+const mlDiff = require("src/ml-diff");
 const { ElementsScreenShooter } = require("src/browser/screen-shooter/elements-screen-shooter");
 const { ViewportScreenShooter } = require("src/browser/screen-shooter/viewport-screen-shooter");
 const temp = require("src/temp");
@@ -83,6 +85,7 @@ describe("assertView command", () => {
         sandbox.stub(Image.prototype, "getSize");
 
         sandbox.stub(fs, "readFileSync");
+        sandbox.stub(verticalDrift, "tryAlign").resolves();
         sandbox.stub(validator, "pngValidator").returns(true);
         sandbox.stub(fs, "readFile");
         sandbox.stub(fs, "existsSync").returns(true);
@@ -111,7 +114,11 @@ describe("assertView command", () => {
         sandbox.stub(process, "cwd").returns("/ref/cwd");
     });
 
-    afterEach(() => sandbox.restore());
+    afterEach(() => {
+        sandbox.restore();
+        // The shared session helpers create their command spies on Sinon's default sandbox.
+        sinon.restore();
+    });
 
     it("should save InvalidRefImageError to assertViewResults", async () => {
         const constructorStub = sandbox.stub().returns(Object.create(InvalidRefImageError.prototype));
@@ -170,6 +177,16 @@ describe("assertView command", () => {
         await browser.publicAPI.assertView("plain", [".selector1", ".selector2"]);
 
         assert.calledOnceWith(ElementsScreenShooter.prototype.capture, [".selector1", ".selector2"]);
+    });
+
+    it("rejects a retired ML mode before capturing a screenshot", async () => {
+        const browser = await initBrowser_();
+
+        await assert.isRejected(
+            browser.publicAPI.assertView("plain", { useMlDiffModel: "relaxed" }),
+            /Unsupported useMlDiffModel/,
+        );
+        assert.notCalled(ViewportScreenShooter.prototype.capture);
     });
 
     it("should screenshot the viewport if selector is not provided", async () => {
@@ -926,6 +943,207 @@ describe("assertView command", () => {
                                 sinon.match.any,
                                 sinon.match({ emitter: browser.emitter }),
                             );
+                        });
+                    });
+                });
+
+                describe("noise suppression", () => {
+                    const size = { width: 100, height: 200 };
+                    const shorter = { width: 100, height: 198 };
+                    const diffBuffer = Buffer.from("original diff");
+                    const diffRects = [{ left: 32, top: 0, right: 63, bottom: 31 }];
+                    const compareOpts = Object.freeze({ shouldCluster: true, ignoreAntialiasing: true, tolerance: 2 });
+                    let image, original;
+
+                    beforeEach(() => {
+                        image = stubImage_({ size });
+                        original = {
+                            equal: false,
+                            metaInfo: { refImg: { size } },
+                            differentPixels: 600,
+                            totalPixels: 20000,
+                            diffClusters: [{ left: 1, top: 0, right: 3, bottom: 199 }],
+                            diffImage: { createBuffer: sandbox.stub().resolves(diffBuffer) },
+                        };
+                        Image.compare.resolves(original);
+                        ElementsScreenShooter.prototype.capture.resolves({ image, meta: {} });
+                        fs.readFile.resolves("refPngBuffer");
+                        temp.path.onFirstCall().returns("actual.png");
+                        temp.path.onSecondCall().returns("diff.png");
+                        sandbox.stub(mlDiff, "compare");
+                    });
+
+                    const run = async opts => {
+                        const config = mkConfig_({ tolerance: 3, antialiasingTolerance: 4, compareOpts });
+                        const browser = await initBrowser_({ browser: stubBrowser_(config) });
+
+                        await fn(browser, "state", "selector", opts);
+
+                        return browser.publicAPI.executionContext.testplaneCtx.assertViewResults.get()[0];
+                    };
+
+                    const assertPlainPass = result => {
+                        assert.notCalled(mlDiff.compare);
+                        assert.notCalled(original.diffImage.createBuffer);
+                        assert.notCalled(fs.outputFile);
+                        assert.notInstanceOf(result, ImageDiffError);
+                        assert.notProperty(result, "meta");
+                        assert.deepEqual(result.refImg.size, original.metaInfo.refImg.size);
+                    };
+
+                    for (const [reason, pixels, limit] of [
+                        ["images match", 0, undefined],
+                        ["the diff is at the pixel allowance", 600, 600],
+                        ["the diff is at the percentage allowance", 600, "3%"],
+                    ]) {
+                        it(`skips alignment and ML when ${reason}`, async () => {
+                            original.equal = pixels === 0;
+                            original.differentPixels = pixels;
+
+                            const result = await run({ useMlDiffModel: true, ignoreDiffPixelCount: limit });
+
+                            assert.notCalled(verticalDrift.tryAlign);
+                            assertPlainPass(result);
+                        });
+                    }
+
+                    it("updates references without applying alignment or ML", async () => {
+                        RuntimeConfig.getInstance.returns({ tempOpts: {}, updateRefs: true });
+
+                        await run({ useMlDiffModel: true });
+
+                        assert.notCalled(verticalDrift.tryAlign);
+                        assert.notCalled(mlDiff.compare);
+                        assert.calledOnce(updateRefs.handleImageDiff);
+                    });
+
+                    for (const useMlDiffModel of [undefined, false]) {
+                        it(`tries alignment but skips ML with useMlDiffModel=${useMlDiffModel}`, async () => {
+                            const error = await run({ useMlDiffModel });
+
+                            assert.calledOnce(verticalDrift.tryAlign);
+                            assert.notCalled(mlDiff.compare);
+                            assert.instanceOf(error, ImageDiffError);
+                            assert.notProperty(error, "meta");
+                            assert.notProperty(error, "diffRects");
+                        });
+                    }
+
+                    const assertSavedDiff = result => {
+                        assert.deepEqual(result.currImg, { path: "actual.png", size });
+                        assert.deepEqual(result.diffImg, { path: "diff.png", size });
+                        assert.calledWith(fs.outputFile, "actual.png", "defaultPngBuffer");
+                        assert.calledWith(fs.outputFile, "diff.png", diffBuffer);
+                        assert.notProperty(result, "diffRects");
+                    };
+
+                    for (const useMlDiffModel of [true, "default@1", "default@latest"]) {
+                        it(`saves the images when useMlDiffModel=${useMlDiffModel} accepts a diff`, async () => {
+                            mlDiff.compare.resolves({ equal: true });
+
+                            const result = await run({ useMlDiffModel });
+
+                            assert.callOrder(Image.compare, verticalDrift.tryAlign, mlDiff.compare);
+                            assert.calledOnceWithExactly(
+                                mlDiff.compare,
+                                "refPngBuffer",
+                                "defaultPngBuffer",
+                                "default@1",
+                            );
+                            assert.deepEqual(result.meta, { mlModel: "default@1" });
+                            assertSavedDiff(result);
+                        });
+                    }
+
+                    it("preserves comparison options and ML highlights when restoring a failure", async () => {
+                        mlDiff.compare.resolves({ equal: false, diffRects });
+
+                        const error = await run({ useMlDiffModel: true });
+
+                        assert.instanceOf(error, ImageDiffError);
+                        assert.include(error.diffOpts, { tolerance: 3, antialiasingTolerance: 4 });
+                        assert.deepInclude(Image.compare.firstCall.args[2], {
+                            tolerance: 3,
+                            antialiasingTolerance: 4,
+                            compareOpts,
+                        });
+
+                        const restored = ImageDiffError.fromObject({ ...error });
+                        assert.deepEqual(restored.diffRects, diffRects);
+                        assert.deepEqual(restored.meta, { mlModel: "default@1" });
+                    });
+
+                    it("keeps the original failure without ML metadata when comparison is unavailable", async () => {
+                        mlDiff.compare.resolves({ equal: false });
+
+                        const error = await run({ useMlDiffModel: true });
+
+                        assert.calledOnce(mlDiff.compare);
+                        assert.instanceOf(error, ImageDiffError);
+                        assert.deepEqual(error.diffBuffer, diffBuffer);
+                        assert.notProperty(error, "meta");
+                        assert.notProperty(error, "diffRects");
+                    });
+
+                    describe("with a cropped overlap", () => {
+                        let getMlInputs;
+
+                        beforeEach(() => {
+                            original.metaInfo.refImg.size = shorter;
+                            getMlInputs = sandbox.stub().returns(["refPngBuffer", "actualCrop"]);
+                            verticalDrift.tryAlign.resolves({
+                                equal: false,
+                                differentPixels: 10,
+                                totalPixels: shorter.height * shorter.width,
+                                referenceOffsetY: -1,
+                                height: shorter.height,
+                                getMlInputs,
+                            });
+                        });
+
+                        it("skips encoding cropped PNGs when the overlap is within the allowance", async () => {
+                            const result = await run({ useMlDiffModel: true, ignoreDiffPixelCount: 10 });
+
+                            assert.notCalled(getMlInputs);
+                            assertPlainPass(result);
+                        });
+
+                        const compareOverlap = async () => {
+                            const result = await run({ useMlDiffModel: true });
+
+                            assert.calledOnceWith(
+                                verticalDrift.tryAlign,
+                                "refPngBuffer",
+                                "defaultPngBuffer",
+                                image,
+                                original,
+                                Image.compare.firstCall.args[2],
+                            );
+                            assert.calledOnceWith(mlDiff.compare, "refPngBuffer", "actualCrop", "default@1");
+                            assert.deepEqual(result.refImg.size, shorter);
+                            assert.deepEqual(result.currImg.size, size);
+                            assert.deepEqual(result.diffClusters, original.diffClusters);
+                            assert.equal(result.differentPixels, 600);
+                            assert.equal(result.diffRatio, 0.03);
+                            assert.deepEqual(result.meta, { mlModel: "default@1", referenceOffsetY: -1 });
+
+                            return result;
+                        };
+
+                        it("saves the full diff when ML accepts the overlap", async () => {
+                            mlDiff.compare.resolves({ equal: true });
+
+                            assertSavedDiff(await compareOverlap());
+                        });
+
+                        it("reports highlights on the full image when ML rejects the overlap", async () => {
+                            mlDiff.compare.resolves({ equal: false, diffRects });
+
+                            const error = await compareOverlap();
+
+                            assert.instanceOf(error, ImageDiffError);
+                            assert.deepEqual(error.diffBuffer, diffBuffer);
+                            assert.deepEqual(error.diffRects, [{ left: 32, top: 1, right: 63, bottom: 32 }]);
                         });
                     });
                 });

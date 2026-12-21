@@ -42,7 +42,9 @@ export interface RGBA {
     a: number;
 }
 
-interface CompareOptions {
+type CompareInput = string | Buffer | looksSame.BoundedImage;
+
+export interface CompareOptions {
     canHaveCaret?: boolean;
     pixelRatio?: number;
     compareOpts?: looksSame.LooksSameOptions;
@@ -351,7 +353,11 @@ export class Image {
         return opts.resolveWithObject ? { data, size: { width: this._width, height: this._height } } : data;
     }
 
-    static compare(path1: string, path2: string, opts: CompareOptions = {}): Promise<looksSame.LooksSameResult> {
+    static compare(
+        path1: CompareInput,
+        path2: CompareInput,
+        opts: CompareOptions = {},
+    ): Promise<looksSame.LooksSameResult<true>> {
         const compareOptions: looksSame.LooksSameOptions = {
             ignoreCaret: opts.canHaveCaret,
             pixelRatio: opts.pixelRatio,

@@ -2,7 +2,7 @@ import { passthroughEvent } from "../events/utils";
 import { WorkerEvents } from "../events";
 import Runner from "./runner";
 import { BaseTestplane } from "../base-testplane";
-import { RefImageInfo, WdioBrowser, WorkerEventHandler } from "../types";
+import { AssertViewResult, AssertViewResultSuccess, WdioBrowser, WorkerEventHandler } from "../types";
 import { ConfigInput } from "../config/types";
 import type { ProfilerFragment } from "../profiler/runtime/types";
 import type { TestContext } from "../utils/test-context";
@@ -22,13 +22,10 @@ export interface WorkerRunTestOpts {
     profileSessionId?: string;
 }
 
-export interface AssertViewResultsSuccess {
-    stateName: string;
-    refImg: RefImageInfo;
-}
+export type AssertViewResultsSuccess = AssertViewResultSuccess;
 
 export interface WorkerRunTestTestplaneCtx {
-    assertViewResults: Array<AssertViewResultsSuccess>;
+    assertViewResults: AssertViewResult[];
 }
 
 export interface WorkerRunTestResult {

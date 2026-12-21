@@ -1,0 +1,5 @@
+{
+    "default": {
+        "1": "./models/default@1/worker"
+    }
+}
