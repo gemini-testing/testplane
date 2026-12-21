@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## 9.9.0 (2026-12-21)
+
+
+### Features
+
+* implement assertView ML model ([#1379](https://github.com/gemini-testing/testplane/issues/1379)) ([1e077fe](https://github.com/gemini-testing/testplane/commit/1e077fefc7d1fc72b279a2398417976797d67897))
+
 ## 9.8.0 (2026-12-10)
 
 
