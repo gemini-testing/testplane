@@ -158,6 +158,29 @@ describe("commands-history", () => {
             assert.deepPropertyVal(clickNode, "a", ["arg1"]);
         });
 
+        it("should hide password input in history without changing the value sent to the element", async () => {
+            getElementCommands.returns(["setValue", "addValue"]);
+            const session = mkSessionStub_();
+            const input = await session.$();
+            const setValue = sandbox.stub();
+            input.setValue = setValue;
+            input.addValue = sandbox.stub();
+            const { callstack } = initCommandHistory(session, browserConfig);
+
+            input.selector = 'input[name="passwd"]';
+            await input.setValue("example");
+            input.selector = "#newPassword";
+            await input.addValue("example");
+            input.selector = "#search";
+            await input.setValue("query");
+
+            assert.calledWithExactly(setValue, "example");
+            assert.deepEqual(
+                callstack.release().map(step => step.a),
+                [["<PASSWORD>"], ["<PASSWORD>"], ["query"]],
+            );
+        });
+
         it("should profile safe command attributes without enabling command history", async () => {
             getBrowserCommands.returns(["pause", "url"]);
             const session = mkSessionStub_();
@@ -231,7 +254,8 @@ describe("commands-history", () => {
             assert.calledOnce(fnStub);
         });
 
-        it("should execute function with callstack", () => {
+        it("should execute the function with a sanitized group name in the callstack", () => {
+            const name = `sign in with Bearer ${"x".repeat(32)}`;
             runGroup(
                 {
                     callstack: callstackStub,
@@ -239,11 +263,12 @@ describe("commands-history", () => {
                     session: {},
                     snapshotsPromiseRef: { current: Promise.resolve() },
                 },
-                "foo",
+                name,
                 fnStub,
             );
 
             assert.callOrder(callstackStub.enter, fnStub, callstackStub.leave);
+            assert.calledWithMatch(callstackStub.enter, { n: "sign in with <BEARER_TOKEN>" });
         });
     });
 

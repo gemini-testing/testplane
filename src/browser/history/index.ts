@@ -14,6 +14,7 @@ import type { ProfilerRuntimeLike } from "../../profiler/runtime/types";
 import type { SourceRef } from "../../profiler/schema";
 import { ProfilerSanitizer } from "../../profiler/sanitize";
 import { softFileURLToPath } from "../../utils/fs";
+import { hideSecrets } from "../../utils/secret-replacer";
 import { SAVE_HISTORY_MODE } from "../../constants/config";
 
 const debug = makeDebug("testplane:browser:history");
@@ -54,7 +55,7 @@ export const shouldPropagateFn = (parentNode: TestStep, currentNode: TestStep): 
 
 const mkHistoryNode = ({ name, args, elementScope, key, overwrite, isGroup }: NodeData): TestStep => {
     const map: Partial<TestStep> = {
-        [TestStepKey.Name]: name,
+        [TestStepKey.Name]: isGroup ? hideSecrets(name) : name,
         [TestStepKey.Args]: normalizeCommandArgs(name, args),
         [TestStepKey.Scope]: cmds.createScope(elementScope ?? false),
         [TestStepKey.Key]: key ?? Symbol(),
@@ -276,12 +277,21 @@ const overwriteCommands = ({
     profiler,
 }: OverwriteCommandsData): void => {
     commands.forEach(name => {
-        function decoratedWrapper(origFn: (...args: unknown[]) => unknown, ...args: unknown[]): unknown {
+        function decoratedWrapper(
+            this: WebdriverIO.Element,
+            origFn: (...args: unknown[]) => unknown,
+            ...args: unknown[]
+        ): unknown {
+            const isPassword =
+                (name === "setValue" || name === "addValue") &&
+                typeof this.selector === "string" &&
+                /password|passwd/i.test(this.selector);
+
             return runWithHistoryHooks({
                 session,
                 snapshotsPromiseRef,
                 callstack,
-                nodeData: { name, args, elementScope, overwrite: false },
+                nodeData: { name, args: isPassword ? ["<PASSWORD>"] : args, elementScope, overwrite: false },
                 fn: () => origFn(...args),
                 config,
                 profiler,

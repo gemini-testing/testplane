@@ -10,6 +10,17 @@ describe("commands-history", () => {
                 assert.deepEqual(normalizeCommandArgs("click", [{ some: "data" }]), ["{ some: 'data' }"]);
             });
 
+            it("should hide secrets in command arguments before truncation", () => {
+                const token = "x".repeat(32);
+                const prefix = "a".repeat(475);
+                const args = [`${prefix} Bearer ${token}`, { auth: `OAuth ${token}` }];
+
+                assert.deepEqual(normalizeCommandArgs("custom", args), [
+                    `${prefix} <BEARER_TOKEN>`,
+                    "{ auth: '<OAUTH_KEY>' }",
+                ]);
+            });
+
             it("should handle large objects", () => {
                 const largeObject = {
                     some: {
