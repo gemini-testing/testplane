@@ -101,7 +101,7 @@ export class LimitedPool implements Pool {
                     finish: reuse => this._finishRelease(release, reuse, launchNext),
                 });
             };
-        } else if (!this._isSpecificBrowserLimiter && !force && matchesReleasedBrowser(nextRequest)) {
+        } else if (!this._isSpecificBrowserLimiter && !force && nextRequest) {
             optsForFree.deferRelease = (release): void => {
                 completeRelease = (): Promise<void> => {
                     const reuse = release.canReuse() && matchesReleasedBrowser(this._lookAtNextRequest());

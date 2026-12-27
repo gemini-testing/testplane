@@ -135,6 +135,21 @@ describe("browser-pool", () => {
             assert.callCount(basicPool.getBrowser, 3);
         });
 
+        it("should reuse both sessions when different profiles are released together in global queue order", async () => {
+            const { browserPool, chrome, firefox } = makePoolWithEqualLimits(2);
+            const chromeSession = await browserPool.getBrowser(chrome);
+            const firefoxSession = await browserPool.getBrowser(firefox);
+            const nextChrome = browserPool.getBrowser(chrome);
+            const nextFirefox = browserPool.getBrowser(firefox);
+
+            await Promise.all([browserPool.freeBrowser(chromeSession), browserPool.freeBrowser(firefoxSession)]);
+
+            assert.strictEqual(await nextChrome, chromeSession);
+            assert.strictEqual(await nextFirefox, firefoxSession, "Firefox session was replaced");
+            assert.calledTwice(basicPool.getBrowser);
+            assert.notCalled(basicPool.freeBrowser);
+        });
+
         it("should give a high-priority request the slot even if it queues during a matching release", async () => {
             const { browserPool, chrome } = makePoolWithEqualLimits(1);
             const first = await browserPool.getBrowser(chrome, { version: "1" });
