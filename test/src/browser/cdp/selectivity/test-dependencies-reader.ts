@@ -50,7 +50,7 @@ describe("CDP/Selectivity/TestDependenciesReader", () => {
 
             const result = await reader.getFor(mockTest);
 
-            assert.deepEqual(result, { css: [], js: [], modules: [], png: [] });
+            assert.deepEqual(result, { deps: { css: [], js: [], modules: [], png: [] }, browserIds: [] });
             assert.calledWith(readTestDependenciesStub, "/test/selectivity/tests", mockTest, "none");
             assert.notCalled(mergeSourceDependenciesStub);
         });
@@ -69,7 +69,7 @@ describe("CDP/Selectivity/TestDependenciesReader", () => {
 
             const result = await reader.getFor(mockTest);
 
-            assert.equal(result, expectedResult);
+            assert.deepEqual(result, { deps: expectedResult, browserIds: ["chrome"] });
             assert.calledWith(
                 mergeSourceDependenciesStub,
                 { css: [], js: [], modules: [], png: [] },
@@ -101,7 +101,7 @@ describe("CDP/Selectivity/TestDependenciesReader", () => {
 
             const result = await reader.getFor(mockTest);
 
-            assert.equal(result, finalResult);
+            assert.deepEqual(result, { deps: finalResult, browserIds: ["chrome"] });
             assert.calledTwice(mergeSourceDependenciesStub);
             assert.calledWith(
                 mergeSourceDependenciesStub.firstCall,
@@ -137,7 +137,7 @@ describe("CDP/Selectivity/TestDependenciesReader", () => {
 
             const result = await reader.getFor(mockTest);
 
-            assert.equal(result, finalResult);
+            assert.deepEqual(result, { deps: finalResult, browserIds: ["chrome", "firefox"] });
             assert.calledTwice(mergeSourceDependenciesStub);
             assert.calledWith(
                 mergeSourceDependenciesStub.firstCall,
@@ -185,7 +185,7 @@ describe("CDP/Selectivity/TestDependenciesReader", () => {
 
             const result = await reader.getFor(mockTest);
 
-            assert.equal(result, finalResult);
+            assert.deepEqual(result, { deps: finalResult, browserIds: ["chrome", "firefox"] });
             assert.callCount(mergeSourceDependenciesStub, 4);
         });
 
@@ -204,7 +204,7 @@ describe("CDP/Selectivity/TestDependenciesReader", () => {
 
             const result = await reader.getFor(mockTest);
 
-            assert.equal(result, firefoxDeps);
+            assert.deepEqual(result, { deps: firefoxDeps, browserIds: ["firefox"] });
             assert.calledOnce(mergeSourceDependenciesStub);
             assert.calledWith(
                 mergeSourceDependenciesStub,
@@ -243,7 +243,7 @@ describe("CDP/Selectivity/TestDependenciesReader", () => {
 
             const result = await reader.getFor(mockTest);
 
-            assert.equal(result, expectedResult);
+            assert.deepEqual(result, { deps: expectedResult, browserIds: ["chrome"] });
             assert.calledWith(
                 mergeSourceDependenciesStub,
                 { css: [], js: [], modules: [], png: [] },
@@ -272,7 +272,7 @@ describe("CDP/Selectivity/TestDependenciesReader", () => {
 
             const result = await reader.getFor(mockTest);
 
-            assert.equal(result, finalResult);
+            assert.deepEqual(result, { deps: finalResult, browserIds: ["firefox", "edge"] });
             assert.calledTwice(mergeSourceDependenciesStub);
         });
     });

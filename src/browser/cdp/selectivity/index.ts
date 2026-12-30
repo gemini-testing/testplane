@@ -20,7 +20,8 @@ import { CDPSessionId } from "../types";
 import { createClickNavigationGuard, type ClickNavigationGuard } from "./navigation-guard";
 import { CoveragePause, coverageHooksScripts, getCoveragePause } from "./coverage-hooks";
 
-type StopSelectivityFn = (test: Test, shouldWrite: boolean) => Promise<void>;
+type StopSelectivityFn = (test: Test, drop: boolean) => Promise<void>;
+type StopCoverageFn = (drop: boolean) => Promise<{ css: Set<string> | null; js: Set<string> | null }>;
 
 /**
  * Called at the end of testplane run
@@ -146,19 +147,8 @@ export const clearUnusedSelectivityDumps = async (config: Config, isRunFailed: b
     }
 };
 
-export const startSelectivity = async (browser: ExistingBrowser): Promise<StopSelectivityFn> => {
-    const { enabled, compression, sourceRoot, testDependenciesPath, mapDependencyRelativePath, mapSourceMapUrl } =
-        browser.config.selectivity;
-
-    if (!selectivityShouldWrite(enabled) || !browser.publicAPI.isChromium) {
-        return () => Promise.resolve();
-    }
-
-    if (compression === Compression.ZSTD && !process.versions.zstd) {
-        throw new Error(
-            "Selectivity: Compression 'zstd' is not supported in your node version. Please, upgrade the node version to 22",
-        );
-    }
+const startBrowserCoverage = async (browser: ExistingBrowser): Promise<StopCoverageFn> => {
+    const { sourceRoot, mapSourceMapUrl } = browser.config.selectivity;
 
     if (!browser.cdp) {
         throw new Error("Selectivity: Devtools connection is not established, couldn't record selectivity without it");
@@ -290,8 +280,7 @@ export const startSelectivity = async (browser: ExistingBrowser): Promise<StopSe
         throw err;
     }
 
-    /** @param drop only performs cleanup without writing anything. Should be "true" if test is failed */
-    return async function stopSelectivity(test: Test, drop: boolean): Promise<void> {
+    return async drop => {
         isSelectivityStopped = true;
 
         await pageSwitchPromise;
@@ -318,21 +307,47 @@ export const startSelectivity = async (browser: ExistingBrowser): Promise<StopSe
             throw cssDependenciesPromise.reason;
         }
 
-        const cssDependencies = cssDependenciesPromise.value;
-        const jsDependencies = jsDependenciesPromise.value;
+        return { css: cssDependenciesPromise.value, js: jsDependenciesPromise.value };
+    };
+};
 
-        if (drop || (!cssDependencies?.size && !jsDependencies?.size)) {
+export const startSelectivity = async (browser: ExistingBrowser): Promise<StopSelectivityFn> => {
+    const { enabled, compression, testDependenciesPath, mapDependencyRelativePath } = browser.config.selectivity;
+
+    if (!selectivityShouldWrite(enabled)) {
+        return () => Promise.resolve();
+    }
+
+    if (compression === Compression.ZSTD && !process.versions.zstd) {
+        throw new Error(
+            "Selectivity: Compression 'zstd' is not supported in your node version. Please, upgrade the node version to 22",
+        );
+    }
+
+    const stopCoverage = browser.publicAPI.isChromium ? await startBrowserCoverage(browser) : null;
+
+    /** @param drop only performs cleanup without writing anything. Should be "true" if test is failed */
+    return async function stopSelectivity(test: Test, drop: boolean): Promise<void> {
+        const { css, js } = stopCoverage ? await stopCoverage(drop) : { css: null, js: null };
+
+        if (drop) {
+            return;
+        }
+
+        const png = getCollectedTestplanePngDependencies();
+        const hasCoverage = Boolean(css?.size || js?.size);
+
+        // Non-Chromium browsers need an entry even when they used no references to reuse shared coverage.
+        if (stopCoverage && !hasCoverage && !png?.size) {
             return;
         }
 
         const testDependencyWriter = getTestDependenciesWriter(testDependenciesPath, compression);
-        const browserDeps = transformSourceDependencies(
-            { css: cssDependencies, js: jsDependencies, png: null },
-            mapDependencyRelativePath,
-            "browser",
-        );
+        const browserDeps = transformSourceDependencies({ css, js, png: null }, mapDependencyRelativePath, "browser");
+
+        // Node imports alone must not make a test skippable without Chromium coverage.
         const testplaneDeps = transformSourceDependencies(
-            { css: null, js: getCollectedTestplaneJsDependencies(), png: getCollectedTestplanePngDependencies() },
+            { css: null, js: hasCoverage ? getCollectedTestplaneJsDependencies() : null, png },
             mapDependencyRelativePath,
             "testplane",
         );

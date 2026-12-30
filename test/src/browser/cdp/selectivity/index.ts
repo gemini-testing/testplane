@@ -17,6 +17,7 @@ describe("CDP/Selectivity", () => {
     let getHashReaderStub: SinonStub;
     let getTestDependenciesReaderStub: SinonStub;
     let transformSourceDependenciesStub: SinonStub;
+    let getCollectedTestplanePngDependencies: SinonStub;
     let debugSelectivityStub: SinonStub;
     let getSelectivityTestsPathStub: SinonStub;
     let getUsedDumpsTrackerStub: SinonStub;
@@ -137,6 +138,7 @@ describe("CDP/Selectivity", () => {
         getHashWriterStub = sandbox.stub().returns(hashWriterMock);
         getHashReaderStub = sandbox.stub().returns(hashReaderMock);
         getTestDependenciesReaderStub = sandbox.stub().returns(testDepsReaderMock);
+        getCollectedTestplanePngDependencies = sandbox.stub().returns(null);
         transformSourceDependenciesStub = sandbox.stub().returns({
             css: ["src/styles.css"],
             js: ["src/app.js"],
@@ -199,6 +201,10 @@ describe("CDP/Selectivity", () => {
             "./hash-writer": { getHashWriter: getHashWriterStub },
             "./hash-reader": { getHashReader: getHashReaderStub },
             "./test-dependencies-reader": { getTestDependenciesReader: getTestDependenciesReaderStub },
+            "./testplane-selectivity": {
+                getCollectedTestplanePngDependencies,
+                getCollectedTestplaneJsDependencies: () => new Set(["test.js"]),
+            },
             "./utils": {
                 transformSourceDependencies: transformSourceDependenciesStub,
                 getSelectivityTestsPath: getSelectivityTestsPathStub,
@@ -234,17 +240,42 @@ describe("CDP/Selectivity", () => {
             });
         });
 
-        it("should return no-op function if browser is not Chromium", async () => {
+        for (const isChromium of [false, true]) {
+            it(`should save assertView references without JS or CSS coverage (isChromium: ${isChromium})`, async () => {
+                browserMock.publicAPI.isChromium = isChromium;
+                if (!isChromium) {
+                    browserMock.cdp = null;
+                }
+                cssSelectivityMock.stop.resolves(null);
+                jsSelectivityMock.stop.resolves(null);
+                const png = new Set(["mobile.png"]);
+                getCollectedTestplanePngDependencies.returns(png);
+                const test = { id: "test", browserId: "mobile", fullTitle: () => "test" } as Test;
+
+                const stop = await startSelectivity(browserMock as unknown as ExistingBrowser);
+                await stop(test, false);
+
+                assert.calledWith(transformSourceDependenciesStub, { css: null, js: null, png }, null, "testplane");
+                assert.calledOnceWithMatch(testDependenciesWriterMock.saveFor, test);
+            });
+        }
+
+        it("should record a non-Chromium run even if the test used no references", async () => {
             browserMock.publicAPI.isChromium = false;
+            const stop = await startSelectivity(browserMock as unknown as ExistingBrowser);
 
-            const stopFn = await startSelectivity(browserMock as unknown as ExistingBrowser);
+            await stop({ id: "test", browserId: "firefox", fullTitle: () => "test" } as Test, false);
 
-            assert.isFunction(stopFn);
+            assert.calledOnce(testDependenciesWriterMock.saveFor);
+        });
 
-            await stopFn({ id: "test", browserId: "chrome" } as Test, true);
+        it("should not save dependencies for a failed non-Chromium test", async () => {
+            browserMock.publicAPI.isChromium = false;
+            const stop = await startSelectivity(browserMock as unknown as ExistingBrowser);
 
-            assert.notCalled(CSSSelectivityStub);
-            assert.notCalled(JSSelectivityStub);
+            await stop({ id: "test", browserId: "mobile" } as Test, true);
+
+            assert.notCalled(testDependenciesWriterMock.saveFor);
         });
 
         it("should throw error if CDP connection is not established", async () => {

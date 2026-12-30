@@ -13,29 +13,23 @@ export class TestDependenciesReader {
         this._compression = compression;
     }
 
-    async getFor(test: Test): Promise<NormalizedDependencies> {
+    async getFor(test: Test): Promise<{ deps: NormalizedDependencies; browserIds: string[] }> {
         const testDeps = await readTestDependencies(this._selectivityTestsPath, test, this._compression);
-        let result: NormalizedDependencies = { css: [], js: [], modules: [], png: [] };
+        const browserIds: string[] = [];
+        let deps: NormalizedDependencies = { css: [], js: [], modules: [], png: [] };
 
-        for (const browserId of Object.keys(testDeps)) {
-            const depTypes = Object.keys(testDeps[browserId]);
+        for (const [browserId, scopes] of Object.entries(testDeps)) {
+            const browserDeps = Object.values(scopes);
 
-            if (!depTypes.length) {
+            if (!browserDeps.length) {
                 continue;
-            } else if (depTypes.length === 1) {
-                result = mergeSourceDependencies(result, testDeps[browserId][depTypes[0]]);
-            } else {
-                let browserDeps: NormalizedDependencies = testDeps[browserId][depTypes[0]];
-
-                for (let i = 1; i < depTypes.length; i++) {
-                    browserDeps = mergeSourceDependencies(browserDeps, testDeps[browserId][depTypes[i]]);
-                }
-
-                result = mergeSourceDependencies(result, browserDeps);
             }
+
+            browserIds.push(browserId);
+            deps = mergeSourceDependencies(deps, browserDeps.reduce(mergeSourceDependencies));
         }
 
-        return result;
+        return { deps, browserIds };
     }
 }
 

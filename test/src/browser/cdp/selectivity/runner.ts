@@ -7,6 +7,7 @@ import { SelectivityMode, type SelectivityModeValue } from "src/config/types";
 
 describe("SelectivityRunner", () => {
     const sandbox = sinon.createSandbox();
+    const testDeps = { css: [], js: ["src/app.js"], modules: [], png: ["chrome.png"] };
     let SelectivityRunnerClass: typeof SelectivityRunner;
     let debugSelectivityStub: SinonStub;
     let getHashReaderStub: SinonStub;
@@ -50,7 +51,7 @@ describe("SelectivityRunner", () => {
             addTestDependencyHashes: sandbox.stub(),
         };
         testDepsReaderMock = {
-            getFor: sandbox.stub(),
+            getFor: sandbox.stub().resolves({ deps: testDeps, browserIds: ["chrome"] }),
         };
 
         mainRunnerMock = {
@@ -200,8 +201,6 @@ describe("SelectivityRunner", () => {
             hashReaderMock.patternHasChanged.resolves(false);
             configMock.getBrowserIds.returns(["chrome"]);
 
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
             hashReaderMock.getTestChangedDeps.resolves(null); // No changes
 
             const disabledTestMock = {
@@ -221,8 +220,6 @@ describe("SelectivityRunner", () => {
         it("should track dumps when selectivity is in Enabled mode", async () => {
             browserConfigMock.selectivity.disableSelectivityPatterns = [];
 
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
             hashReaderMock.getTestChangedDeps.resolves({ css: [], js: ["src/app.js"], modules: [] });
 
             runner.startTestCheckToRun(testMock, "chrome");
@@ -234,8 +231,6 @@ describe("SelectivityRunner", () => {
         it("should run test if browser selectivity is disabled due to no patterns", async () => {
             browserConfigMock.selectivity.disableSelectivityPatterns = [];
 
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
             hashReaderMock.getTestChangedDeps.resolves({ css: [], js: ["src/app.js"], modules: [] });
 
             runner.startTestCheckToRun(testMock, "chrome");
@@ -282,24 +277,26 @@ describe("SelectivityRunner", () => {
             );
         });
 
-        it("should run test if test should not be disabled by selectivity", async () => {
+        it("should run both browsers when only the mobile reference changed", async () => {
             browserConfigMock.selectivity.disableSelectivityPatterns = ["src/**/*.js"];
             hashReaderMock.patternHasChanged.resolves(false);
 
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-            const changedDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
+            const deps = { ...testDeps, png: ["chrome.png", "mobile.png"] };
+            const changedDeps = { css: [], js: [], modules: [], png: ["mobile.png"] };
+            testDepsReaderMock.getFor.resolves({ deps, browserIds: ["chrome", "mobile"] });
             hashReaderMock.getTestChangedDeps.resolves(changedDeps);
 
             runner.startTestCheckToRun(testMock, "chrome");
+            runner.startTestCheckToRun({ ...testMock, browserId: "mobile" } as Test, "mobile");
 
             await runner.runNecessaryTests();
 
-            assert.calledOnce(runTestFnMock);
+            assert.calledTwice(runTestFnMock);
             assert.calledWith(runTestFnMock, testMock, "chrome");
+            assert.calledWith(runTestFnMock, sinon.match.any, "mobile");
             assert.calledWith(getTestDependenciesReaderStub, "/test/path", "none");
             assert.calledWith(testDepsReaderMock.getFor, testMock);
-            assert.calledWith(hashReaderMock.getTestChangedDeps, testDeps);
+            assert.calledOnceWithExactly(hashReaderMock.getTestChangedDeps, deps);
             assert.calledWith(
                 debugSelectivityStub,
                 'Not disabling "Test Suite Test Case" as its dependencies were changed: %O',
@@ -311,8 +308,6 @@ describe("SelectivityRunner", () => {
             browserConfigMock.selectivity.disableSelectivityPatterns = ["src/**/*.js"];
             hashReaderMock.patternHasChanged.resolves(false);
 
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
             hashReaderMock.getTestChangedDeps.resolves(null); // No changes
 
             runner.startTestCheckToRun(testMock, "chrome");
@@ -325,16 +320,34 @@ describe("SelectivityRunner", () => {
             assert.calledWith(hashReaderMock.getTestChangedDeps, testDeps);
             assert.calledWith(
                 debugSelectivityStub,
-                'Disabling "Test Suite Test Case" as its dependencies were not changed',
+                'Disabling "Test Suite Test Case" for chrome as its dependencies were not changed',
             );
         });
 
-        it("should not run test if test has no JS dependencies", async () => {
+        for (const active of [["chrome", "mobile"], ["mobile", "chrome"], ["mobile"]]) {
+            it(`should run a browser missing from the shared dump (${active.join(", ")})`, async () => {
+                configMock.getBrowserIds.returns(active);
+                hashReaderMock.getTestChangedDeps.resolves(null);
+
+                for (const browserId of active) {
+                    runner.startTestCheckToRun({ ...testMock, browserId } as Test, browserId);
+                }
+                await runner.runNecessaryTests();
+
+                assert.calledOnceWithMatch(runTestFnMock, sinon.match.any, "mobile");
+                assert.calledOnce(testDepsReaderMock.getFor);
+                assert.calledOnce(hashReaderMock.getTestChangedDeps);
+            });
+        }
+
+        it("should run test if test has no JS dependencies", async () => {
             browserConfigMock.selectivity.disableSelectivityPatterns = ["src/**/*.js"];
             hashReaderMock.patternHasChanged.resolves(false);
 
-            const testDeps = { css: ["src/styles.css"], js: [], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
+            testDepsReaderMock.getFor.resolves({
+                deps: { ...testDeps, css: ["style.css"], js: [] },
+                browserIds: ["chrome"],
+            });
 
             runner.startTestCheckToRun(testMock, "chrome");
 
@@ -353,8 +366,6 @@ describe("SelectivityRunner", () => {
             browserConfigMock.selectivity.disableSelectivityPatterns = ["src/**/*.js"];
             hashReaderMock.patternHasChanged.resolves(false);
 
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
             hashReaderMock.getTestChangedDeps.resolves(null);
 
             const test1 = { ...testMock, id: "test-1" } as Test;
@@ -394,10 +405,9 @@ describe("SelectivityRunner", () => {
 
             configMock.forBrowser.withArgs("chrome").returns(chromeConfig);
             configMock.forBrowser.withArgs("firefox").returns(firefoxConfig);
+            testDepsReaderMock.getFor.resolves({ deps: testDeps, browserIds: ["chrome", "firefox"] });
 
             hashReaderMock.patternHasChanged.resolves(false);
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
             hashReaderMock.getTestChangedDeps.resolves(null);
 
             runner.startTestCheckToRun(testMock, "chrome");
@@ -413,8 +423,6 @@ describe("SelectivityRunner", () => {
             browserConfigMock.selectivity.saveIncompleteDumpOnFail = false;
             browserConfigMock.selectivity.disableSelectivityPatterns = [];
 
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
             hashReaderMock.getTestChangedDeps.resolves(null);
 
             runner.startTestCheckToRun(testMock, "chrome");
@@ -432,8 +440,8 @@ describe("SelectivityRunner", () => {
 
             const testDepsA = { css: [], js: ["src/app.js"], modules: [] };
             const testDepsB = { css: ["src/styles.css"], js: ["src/known.js"], modules: [] };
-            testDepsReaderMock.getFor.withArgs(testMock).resolves(testDepsA);
-            testDepsReaderMock.getFor.withArgs(testMockB).resolves(testDepsB);
+            testDepsReaderMock.getFor.withArgs(testMock).resolves({ deps: testDepsA, browserIds: ["chrome"] });
+            testDepsReaderMock.getFor.withArgs(testMockB).resolves({ deps: testDepsB, browserIds: ["chrome"] });
             hashReaderMock.getTestChangedDeps
                 .withArgs(testDepsA)
                 .resolves({ css: [], js: ["src/app.js"], modules: [] });
@@ -455,8 +463,6 @@ describe("SelectivityRunner", () => {
             browserConfigMock.selectivity.disableSelectivityPatterns = ["src/**/*.js"];
             hashReaderMock.patternHasChanged.resolves(false);
 
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
             hashReaderMock.getTestChangedDeps.resolves(null);
 
             const chromeConfigA = {
@@ -532,8 +538,6 @@ describe("SelectivityRunner", () => {
             configMock.getBrowserIds.returns(["chrome"]);
             configMock.forBrowser.returns(browserConfigMock);
 
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
             hashReaderMock.getTestChangedDeps.resolves({ css: [], js: ["src/app.js"], modules: [] });
 
             runner.startTestCheckToRun(testMock, "chrome");
@@ -612,8 +616,6 @@ describe("SelectivityRunner", () => {
         });
 
         it("should save report with correct stats when test is skipped", async () => {
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
             hashReaderMock.getTestChangedDeps.resolves(null);
 
             runner.startTestCheckToRun(testMock, "chrome");
@@ -635,9 +637,7 @@ describe("SelectivityRunner", () => {
         });
 
         it("should save report with correct stats when test is not skipped", async () => {
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
             const changedDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
             hashReaderMock.getTestChangedDeps.resolves(changedDeps);
 
             runner.startTestCheckToRun(testMock, "chrome");
@@ -661,8 +661,6 @@ describe("SelectivityRunner", () => {
         it("should not save report when reportPath is empty", async () => {
             browserConfigMock.selectivity.reportPath = "";
 
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
             hashReaderMock.getTestChangedDeps.resolves(null);
 
             runner.startTestCheckToRun(testMock, "chrome");
@@ -698,10 +696,9 @@ describe("SelectivityRunner", () => {
 
             configMock.forBrowser.withArgs("chrome").returns(chromeConfig);
             configMock.forBrowser.withArgs("firefox").returns(firefoxConfig);
+            testDepsReaderMock.getFor.resolves({ deps: testDeps, browserIds: ["chrome", "firefox"] });
             configMock.getBrowserIds.returns(["chrome", "firefox"]);
 
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
             hashReaderMock.getTestChangedDeps.resolves(null);
 
             runner.startTestCheckToRun(testMock, "chrome");
@@ -751,10 +748,9 @@ describe("SelectivityRunner", () => {
 
             configMock.forBrowser.withArgs("chrome").returns(chromeConfig);
             configMock.forBrowser.withArgs("firefox").returns(firefoxConfig);
+            testDepsReaderMock.getFor.resolves({ deps: testDeps, browserIds: ["chrome", "firefox"] });
             configMock.getBrowserIds.returns(["chrome", "firefox"]);
 
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
             hashReaderMock.getTestChangedDeps.resolves(null);
 
             runner.startTestCheckToRun(testMock, "chrome");
@@ -794,8 +790,6 @@ describe("SelectivityRunner", () => {
             process.env.TESTPLANE_SELECTIVITY_REPORT_PATH = "/env/report.json";
 
             try {
-                const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-                testDepsReaderMock.getFor.resolves(testDeps);
                 hashReaderMock.getTestChangedDeps.resolves(null);
 
                 runner.startTestCheckToRun(testMock, "chrome");
@@ -816,8 +810,6 @@ describe("SelectivityRunner", () => {
             const error = new Error("write failed");
             fsExtraStub.outputJson.rejects(error);
 
-            const testDeps = { css: [], js: ["src/app.js"], modules: [] };
-            testDepsReaderMock.getFor.resolves(testDeps);
             hashReaderMock.getTestChangedDeps.resolves(null);
 
             runner.startTestCheckToRun(testMock, "chrome");

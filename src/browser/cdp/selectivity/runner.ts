@@ -83,41 +83,29 @@ const shouldDisableBrowserSelectivity = _.memoize(
     },
 );
 
-const shouldDisableTestBySelectivity = _.memoize(
-    async (config: BrowserConfig, test: Test): Promise<boolean> => {
-        const { enabled, testDependenciesPath, compression } = config.selectivity;
+const getBrowsersToSkip = _.memoize(
+    async (config: BrowserConfig, test: Test): Promise<string[]> => {
+        const { testDependenciesPath, compression } = config.selectivity;
+        const { deps, browserIds } = await getTestDependenciesReader(testDependenciesPath, compression).getFor(test);
 
-        if (!selectivityShouldRead(enabled)) {
-            return false;
-        }
-
-        const testDepsReader = getTestDependenciesReader(testDependenciesPath, compression);
-        const hashReader = getHashReader(testDependenciesPath, compression);
-
-        const testDeps = await testDepsReader.getFor(test);
-
-        if (!testDeps.js.length) {
+        if (!deps.js.length) {
             debugSelectivity(
                 `Not disabling "${test.fullTitle()}" as it has no js deps and therefore it was considered as new`,
             );
-            return false;
+            return [];
         }
 
-        const changedDeps = await hashReader.getTestChangedDeps(testDeps);
+        const changedDeps = await getHashReader(testDependenciesPath, compression).getTestChangedDeps(deps);
 
         if (changedDeps) {
             debugSelectivity(`Not disabling "${test.fullTitle()}" as its dependencies were changed: %O`, changedDeps);
-        } else {
-            debugSelectivity(`Disabling "${test.fullTitle()}" as its dependencies were not changed`);
+            return [];
         }
 
-        return !changedDeps;
+        // Coverage is shared, but we only know the references of browsers that ran.
+        return browserIds;
     },
-    (config, test) => {
-        const { enabled, testDependenciesPath, compression } = config.selectivity;
-
-        return selectivityShouldRead(enabled) ? testDependenciesPath + "#" + compression + "#" + test.id : "";
-    },
+    ({ selectivity }, test) => `${selectivity.testDependenciesPath}#${selectivity.compression}#${test.id}`,
 );
 
 const onTestDependencies = (context: TestDepsContext, data: TestDepsData): void => {
@@ -223,11 +211,14 @@ export class SelectivityRunner {
 
                 this._stats[browserId].processedCount++;
 
-                const shouldDisableTest = await shouldDisableTestBySelectivity(browserConfig, test);
+                const browsersToSkip = await getBrowsersToSkip(browserConfig, test);
 
-                if (!shouldDisableTest) {
+                if (!browsersToSkip.includes(browserId)) {
                     this._testsToRun.push([test, browserId]);
                 } else {
+                    debugSelectivity(
+                        `Disabling "${test.fullTitle()}" for ${browserId} as its dependencies were not changed`,
+                    );
                     this._stats[browserId].skippedCount++;
                 }
             }),
@@ -250,7 +241,7 @@ export class SelectivityRunner {
         this._testsToRun.length = 0;
 
         shouldDisableBrowserSelectivity.cache.clear?.();
-        shouldDisableTestBySelectivity.cache.clear?.();
+        getBrowsersToSkip.cache.clear?.();
         this._config.getBrowserIds().forEach(browserId => {
             const { selectivity } = this._config.forBrowser(browserId);
 
