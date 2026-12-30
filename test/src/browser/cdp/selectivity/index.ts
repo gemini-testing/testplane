@@ -313,7 +313,8 @@ describe("CDP/Selectivity", () => {
                 autoAttach: true,
                 waitForDebuggerOnStart: false,
             });
-            assert.calledWith(browserMock.cdp!.debugger.enable, "session-123");
+            // JSSelectivity enables Debugger after subscribing to its initial scriptParsed replay.
+            assert.notCalled(browserMock.cdp!.debugger.enable);
             assert.calledWith(browserMock.cdp!.page.enable, "session-123");
             assert.calledWith(browserMock.cdp!.profiler.enable, "session-123");
         });

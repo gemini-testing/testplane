@@ -25,6 +25,7 @@ describe("CDP/Selectivity/empty declared source maps", () => {
     // Both production collectors share these small CDP I/O doubles.
     const createCdpMock = (): any => ({
         debugger: {
+            enable: sandbox.stub().resolves(),
             on: sandbox.stub(),
             off: sandbox.stub(),
             getScriptSource: sandbox.stub().resolves({ scriptSource }),
