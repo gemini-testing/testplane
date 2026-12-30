@@ -9,6 +9,14 @@ const debug = makeDebug("testplane:client-bridge");
 
 const bundlesCache: Record<string, string> = {};
 
+type MissingScript = { isClientScriptNotInjected: true };
+
+const isMissingScript = (result: unknown): result is MissingScript =>
+    typeof result === "object" &&
+    result !== null &&
+    "isClientScriptNotInjected" in result &&
+    result.isClientScriptNotInjected === true;
+
 export type ClientBridgeArgument<T> = T extends Element
     ? WebdriverIO.Element
     : T extends object
@@ -65,52 +73,55 @@ export class ClientBridge<T extends Record<string, (...args: any[]) => any>> {
         this._namespace = namespace;
     }
 
-    async call<K extends keyof T>(name: K, args: ClientBridgeArgument<Parameters<T[K]>>): Promise<ReturnType<T[K]>> {
-        return this._callCommand<ReturnType<T[K]>>(this._clientMethodCommand(name), args, true);
-    }
+    /** Set `injectScript` to send the bundle up front, e.g. after navigation. Installed namespaces are reused. */
+    async call<K extends keyof T>(
+        name: K,
+        args: ClientBridgeArgument<Parameters<T[K]>>,
+        { injectScript = false }: { injectScript?: boolean } = {},
+    ): Promise<ReturnType<T[K]>> {
+        const method = `${this._namespace}.${String(name)}`;
 
-    private async _callCommand<T>(command: string, args: unknown[], shouldInjectScriptBeforeCall: boolean): Promise<T> {
         try {
+            let result = await this._execute(name, args, injectScript);
+
+            if (!injectScript && isMissingScript(result)) {
+                result = await this._execute(name, args, true);
+            }
+
+            if (isMissingScript(result)) {
+                throw new Error("Unable to inject client script");
+            }
+
             if (debug.enabled) {
-                debug(` > calling command ${command}`);
+                debug(` < result for ${method}: ${inspect(result, { depth: null })}`);
             }
 
-            const result = await this._browser.execute<{ isClientScriptNotInjected?: boolean }>(command, ...args);
-
-            if (debug.enabled) {
-                debug(` < result for command ${command.slice(0, 256)}: ${inspect(result, { depth: null })}`);
-            }
-
-            if (!result || !result.isClientScriptNotInjected) {
-                return result as T;
-            }
-
-            if (shouldInjectScriptBeforeCall) {
-                await this._inject();
-                return this._callCommand<T>(command, args, false);
-            }
-
-            throw new ClientBridgeError("Unable to inject client script");
+            return result;
         } catch (e) {
             throw new ClientBridgeError(
-                `Failed to call command ${command} due to error: ${(e as Error)?.message ?? "Unknown error"}`,
+                `Failed to call command ${method} due to error: ${(e as Error)?.message ?? "Unknown error"}`,
                 { cause: e },
             );
         }
     }
 
-    private _clientMethodCommand<K extends keyof T>(name: K): string {
-        const namespace = `__geminiCore['${this._namespace}']`;
-        const call = `${namespace}.${String(name)}.apply(${namespace}, arguments)`;
-        return this._guardClientCall(call);
-    }
+    private _execute<K extends keyof T>(
+        name: K,
+        args: unknown[],
+        injectScript: boolean,
+    ): Promise<ReturnType<T[K]> | MissingScript> {
+        const namespace = JSON.stringify(this._namespace);
+        const target = `__geminiCore[${namespace}]`;
+        const missing = `typeof __geminiCore === "undefined" || !__geminiCore || !${target}`;
+        const method = `${target}[${JSON.stringify(String(name))}]`;
 
-    private _guardClientCall(call: string): string {
-        return `return (typeof __geminiCore !== "undefined" && typeof __geminiCore['${this._namespace}'] !== "undefined") ? ${call} : {isClientScriptNotInjected: true}`;
-    }
+        // The bundle expects the namespace in arguments[0]. Keep the method's arguments intact.
+        const inject = injectScript
+            ? `if (${missing}) { (function () {\n${this._script}\n}).call(this, ${namespace}); }\n`
+            : "";
+        const command = `return ${missing} ? {isClientScriptNotInjected: true} : ${method}.apply(${target}, arguments);`;
 
-    private async _inject(): Promise<void> {
-        debug(` > injecting script into namespace ${this._namespace}: ${this._script.slice(0, 256)}...`);
-        await this._browser.execute(this._script, this._namespace);
+        debug(" > calling %s%s", method, injectScript ? " with inline injection" : "");
+        return this._browser.execute(inject + command, ...args);
     }
 }

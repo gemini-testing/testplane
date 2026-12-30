@@ -380,8 +380,18 @@ export class ExistingBrowser extends Browser implements AsyncDisposable {
                     this.restoreHttpTimeout();
                 }
 
+                // Trigger Time Travel snapshot collection
+                if (this._callstackHistory) {
+                    await history.requestDomSnapshots({
+                        session,
+                        callstack: this._callstackHistory,
+                        snapshotsPromiseRef: this._snapshotsPromiseRef,
+                        config: this._config,
+                    });
+                }
+
                 if (this._browserSideUtils) {
-                    await this._browserSideUtils.call("resetZoom", []);
+                    await this._browserSideUtils.call("resetZoom", [], { injectScript: true });
                 }
 
                 return result;

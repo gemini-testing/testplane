@@ -416,6 +416,88 @@ describe("ExistingBrowser", () => {
                 assert.calledOnceWith(origUrlFn, "http://base_url/foo/bar?baz=qux");
             });
 
+            it("should reset zoom with inline script injection after navigation", async () => {
+                const origUrlFn = session.url;
+                const call = sandbox.stub().resolves();
+                clientBridgeBuildStub.resolves({ call });
+                await initBrowser_();
+
+                await session.url("/some/url");
+
+                assert.calledWith(call, "resetZoom", [], { injectScript: true });
+                assert.callOrder(origUrlFn, call);
+            });
+
+            describe("Time Travel", () => {
+                let originalSend;
+
+                beforeEach(() => {
+                    originalSend = process.send;
+                    process.send = sandbox.stub();
+                });
+
+                afterEach(() => {
+                    if (originalSend === undefined) {
+                        delete process.send;
+                    } else {
+                        process.send = originalSend;
+                    }
+                });
+
+                it("should wait for rrweb in the new document before resetting zoom", async () => {
+                    const steps = [];
+                    const response = {};
+                    const call = sandbox.stub().callsFake(name => steps.push(name));
+                    clientBridgeBuildStub.resolves({ call });
+                    let navigated = false;
+
+                    session.url.callsFake(async () => {
+                        // Allow the automatic history check to run on the outgoing document.
+                        await Promise.resolve();
+                        navigated = true;
+                        steps.push("navigated");
+                        return response;
+                    });
+                    session.execute.callsFake(async (_script, rrwebCode) => {
+                        if (!navigated) {
+                            steps.push("outgoing");
+                            return { isRrwebInstalled: true, rrwebEvents: [] };
+                        }
+
+                        if (rrwebCode) {
+                            await new Promise(resolve => setImmediate(resolve));
+                        }
+                        steps.push(rrwebCode ? "install" : "check");
+                        return { isRrwebInstalled: Boolean(rrwebCode), rrwebEvents: [] };
+                    });
+
+                    const browser = await initBrowser_(mkBrowser_({ timeTravel: { mode: "on" } }));
+                    await browser.snapshotsPromiseRef.current;
+                    steps.length = 0;
+
+                    assert.strictEqual(await session.url("/some/url"), response);
+                    assert.deepEqual(steps, ["outgoing", "navigated", "check", "install", "resetZoom"]);
+                });
+
+                it("should skip collection when history is bypassed", async () => {
+                    const browser = await initBrowser_(mkBrowser_({ timeTravel: { mode: "on" } }));
+                    await browser.snapshotsPromiseRef.current;
+                    session.execute.resetHistory();
+
+                    await history.runWithoutHistory({}, () => session.url("/some/url"));
+
+                    assert.notCalled(session.execute);
+                });
+
+                it("should skip collection when Time Travel is off", async () => {
+                    await initBrowser_();
+
+                    await session.url("/some/url");
+
+                    assert.notCalled(session.execute);
+                });
+            });
+
             it("should add last url to meta-info and replace path if it starts from /", async () => {
                 const browser = mkBrowser_({ baseUrl: "http://some.domain.org/root" });
                 await initBrowser_(browser);
