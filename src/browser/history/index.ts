@@ -91,6 +91,9 @@ interface RequestDomSnapshotsData extends HooksData {
     currentTest?: Test;
 }
 
+const shouldBypassHistory = (config: BrowserConfig): boolean =>
+    config.saveHistoryMode === SAVE_HISTORY_MODE.NONE || Boolean(getHistoryContext()?.shouldBypassHistory);
+
 export const runWithoutHistory = async <T>(_: unknown, fn: () => T): Promise<T> => {
     return runWithHistoryContext({ shouldBypassHistory: true }, fn) as T;
 };
@@ -102,11 +105,16 @@ export const requestDomSnapshots = ({
     config,
     attempt,
     currentTest,
-}: RequestDomSnapshotsData): void => {
+}: RequestDomSnapshotsData): Promise<void> | void => {
     debugTimeTravel("requestDomSnapshots, called");
     try {
         if (!callstack) {
             debugTimeTravel("requestDomSnapshots, callstack is not defined");
+            return;
+        }
+
+        // The worker passes currentTest explicitly for the final collection after the test.
+        if (!currentTest && shouldBypassHistory(config)) {
             return;
         }
 
@@ -127,10 +135,12 @@ export const requestDomSnapshots = ({
                 });
 
             snapshotsPromiseRef.current = snapshotsPromiseRef.current.then(() => rrwebPromise);
+            return rrwebPromise;
         }
-        debugTimeTravel("requestDomSnapshots, done");
     } catch (e) {
         debug("An error occurred during capturing snapshots in browser: %O", e);
+    } finally {
+        debugTimeTravel("requestDomSnapshots, done");
     }
 };
 
@@ -160,10 +170,7 @@ const runWithHistoryHooks = <T>({
     nodeData.key = nodeData.key ?? Symbol();
 
     const runHistory = (): T => {
-        if (config.saveHistoryMode === SAVE_HISTORY_MODE.NONE) {
-            return fn();
-        }
-        if (getHistoryContext()?.shouldBypassHistory) {
+        if (shouldBypassHistory(config)) {
             return fn();
         }
 
@@ -182,7 +189,12 @@ const runWithHistoryHooks = <T>({
                             !nodeData.name.startsWith("$") &&
                             !nodeData.name.startsWith("wait");
 
-                        if (isInterestingStep) {
+                        // Keep the url wrapper's snapshot. ExistingBrowser collects the native url
+                        // command's snapshot explicitly once navigation completes.
+                        const isOriginalUrl =
+                            nodeData.name === "url" && !nodeData.overwrite && !nodeData.custom && !nodeData.isGroup;
+
+                        if (isInterestingStep && !isOriginalUrl) {
                             requestDomSnapshots({ session, callstack, snapshotsPromiseRef, config });
                         }
                     } catch (e) {
