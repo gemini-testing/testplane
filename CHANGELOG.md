@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### 9.9.1 (2026-12-30)
+
+
+### Bug Fixes
+
+* optimize client-bridge script injection and wait for time travel snapshots after page navigation ([#1375](https://github.com/gemini-testing/testplane/issues/1375)) ([53b2bba](https://github.com/gemini-testing/testplane/commit/53b2bbaf13abb57b4f8d065309287cdd356b047e))
+
 ## 9.9.0 (2026-12-21)
 
 
