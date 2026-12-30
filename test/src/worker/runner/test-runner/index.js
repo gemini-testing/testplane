@@ -1169,13 +1169,13 @@ describe("worker/runner/test-runner", () => {
         let clock;
         let TimeTravelTestRunner;
 
-        const run_ = async () => {
+        const run_ = async ({ snapshotsPromise = new Promise(() => {}), test = mkTest_() } = {}) => {
             const browser = mkBrowser_();
-            browser.snapshotsPromiseRef = { current: new Promise(() => {}) };
+            browser.snapshotsPromiseRef = { current: snapshotsPromise };
             BrowserAgent.prototype.getBrowser.resolves(browser);
 
             const runner = TimeTravelTestRunner.create({
-                test: mkTest_(),
+                test,
                 file: "/default/file/path",
                 config: makeConfigStub(),
                 browserAgent: Object.create(BrowserAgent.prototype),
@@ -1207,12 +1207,44 @@ describe("worker/runner/test-runner", () => {
             clock.restore();
         });
 
+        ["successful collection", "collection error", "test error"].forEach(scenario => {
+            it(`should cancel the snapshots timeout after ${scenario}`, async () => {
+                sandbox.stub(console, "error");
+                sandbox.stub(console, "log");
+                const error = new Error("some error");
+                const snapshotsPromise = scenario === "collection error" ? Promise.reject(error) : Promise.resolve();
+                const test = mkTest_({
+                    fn: scenario === "test error" ? sandbox.stub().rejects(error) : sandbox.stub(),
+                });
+
+                const { runPromise, browser } = await run_({ snapshotsPromise, test });
+                if (scenario === "test error") {
+                    await assert.isRejected(runPromise, error);
+                } else {
+                    await runPromise;
+                }
+
+                assert.equal(clock.countTimers(), 0);
+                await clock.tickAsync(10000);
+                assert.notCalled(browser.markAsBroken);
+                assert.notCalled(console.log);
+                if (scenario === "collection error") {
+                    assert.calledOnceWith(console.error, error.message);
+                } else {
+                    assert.notCalled(console.error);
+                }
+            });
+        });
+
         it("should log warning after 2 seconds if snapshots collection is slow and log error after 10 seconds timeout", async () => {
             sandbox.stub(console, "error");
             sandbox.stub(console, "log");
 
             const { runPromise, browser } = await run_();
-            await clock.tickAsync(10000);
+            await clock.tickAsync(9999);
+            assert.notCalled(browser.markAsBroken);
+            assert.notCalled(console.error);
+            await clock.tickAsync(1);
             await runPromise;
 
             assert.calledWith(console.log, "Collecting Time Travel snapshots takes longer than expected. Waiting...");
