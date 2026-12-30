@@ -64,17 +64,29 @@ export const initDevServer: InitDevServer = async ({ testplane, devServerConfig,
 
     process.on("exit", killDevServerOnProcessExitCb);
 
-    devServer.once("exit", (code, signal) => {
-        process.removeListener("exit", killDevServerOnProcessExitCb);
+    let isReady = false;
 
-        if (signal !== "SIGINT") {
-            const errorMessage = [
-                "An error occured while launching dev server",
-                `Dev server failed with code '${code}' (signal: ${signal})`,
-            ].join("\n");
-            testplane.halt(new Error(errorMessage), 5000);
-        }
+    // Once the dev server is gone, nothing keeps the event loop alive and node would exit with code 0
+    const devServerExited = new Promise<never>((_, reject) => {
+        devServer.once("exit", (code, signal) => {
+            process.removeListener("exit", killDevServerOnProcessExitCb);
+
+            if (signal !== "SIGINT") {
+                const errorMessage = [
+                    "An error occured while launching dev server",
+                    `Dev server failed with code '${code}' (signal: ${signal})`,
+                ].join("\n");
+
+                if (isReady) {
+                    testplane.halt(new Error(errorMessage), 5000);
+                } else {
+                    reject(new Error(errorMessage));
+                }
+            }
+        });
     });
 
-    await waitDevServerReady(devServer, devServerConfig.readinessProbe);
+    await Promise.race([waitDevServerReady(devServer, devServerConfig.readinessProbe), devServerExited]);
+
+    isReady = true;
 };
